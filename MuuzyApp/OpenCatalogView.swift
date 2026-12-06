@@ -1,0 +1,232 @@
+import SwiftUI
+
+struct OpenCatalogView: View {
+    @ObservedObject var audio: AudioLibrary
+    let query: String
+    let onPlay: () -> Void
+
+    @State private var releases: [CatalogRelease] = []
+    @State private var selected: CatalogRelease?
+    @State private var loading = true
+    @State private var failed = false
+    @State private var reload = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(query.isEmpty ? "Discover free music" : "Free catalog")
+                    .font(.system(.title2, design: .rounded, weight: .black))
+                    .accessibilityAddTraits(.isHeader)
+                if query.isEmpty {
+                    Text("Full tracks from Internet Archive")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if loading {
+                ProgressView("Finding music")
+            } else if failed {
+                Text("Couldn’t reach the music catalog.").foregroundStyle(.secondary)
+                Button("Try Again") { reload += 1 }
+                    .buttonStyle(.bordered)
+            } else if releases.isEmpty {
+                Text("No releases found. Try an artist, release title, or genre.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(releases) { album in
+                    Button { selected = album } label: {
+                        releaseRow(album)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Shows playable tracks")
+                }
+            }
+        }
+        .task(id: SearchKey(query: query, reload: reload)) { await findReleases() }
+        .sheet(item: $selected) { album in
+            CatalogReleaseView(album: album, audio: audio) { track, queue in
+                audio.playOpenTrack(track, queue: queue)
+                selected = nil
+                onPlay()
+            }
+        }
+    }
+
+    private struct SearchKey: Hashable {
+        let query: String
+        let reload: Int
+    }
+
+    private func findReleases() async {
+        loading = true
+        failed = false
+        do {
+            if !query.isEmpty { try await Task.sleep(for: .milliseconds(350)) }
+            let matches = try await OpenMusicCatalog().releases(matching: query)
+            try Task.checkCancellation()
+            releases = matches
+            loading = false
+        } catch {
+            if !Task.isCancelled {
+                loading = false
+                failed = true
+            }
+        }
+    }
+
+    private func releaseRow(_ album: CatalogRelease) -> some View {
+        HStack(spacing: 12) {
+            CatalogArtwork(url: album.artworkURL)
+                .frame(width: 50, height: 50)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(album.title).font(.headline).lineLimit(2)
+                Text("\(album.artist) · \(album.licenseLabel)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true)
+        }
+        .padding(9)
+        .contentShape(Rectangle())
+        .playerGlass(cornerRadius: 17)
+    }
+}
+
+private struct CatalogReleaseView: View {
+    let album: CatalogRelease
+    @ObservedObject var audio: AudioLibrary
+    let onPlay: (CatalogTrack, [CatalogTrack]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var tracks: [CatalogTrack] = []
+    @State private var loading = true
+    @State private var failed = false
+    @State private var reload = 0
+    @State private var downloadError: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 15) {
+                        CatalogArtwork(url: album.artworkURL)
+                            .frame(width: 76, height: 76)
+                            .clipShape(RoundedRectangle(cornerRadius: 13))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(album.title).font(.headline)
+                            Text(album.artist)
+                            Text("\(album.licenseLabel) · Internet Archive")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if let first = tracks.first {
+                        Button { onPlay(first, tracks) } label: {
+                            Label("Play Release", systemImage: "play.fill")
+                        }
+                    }
+                }
+                Section("Tracks") {
+                    if loading {
+                        ProgressView("Loading tracks")
+                    } else if failed {
+                        Text("Couldn’t load this release.").foregroundStyle(.secondary)
+                        Button("Try Again") { reload += 1 }
+                    } else if tracks.isEmpty {
+                        Text("This release has no playable audio files.").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(tracks) { track in
+                            HStack {
+                                Button {
+                                    onPlay(track, tracks)
+                                } label: {
+                                    Label {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(track.title).foregroundStyle(.primary)
+                                            if track.artist != album.artist {
+                                                Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                    } icon: {
+                                        Image(systemName: "play.fill").foregroundStyle(.tint)
+                                    }
+                                    .frame(minHeight: 44)
+                                }
+                                .buttonStyle(.borderless)
+                                if audio.downloading.contains(track.id) {
+                                    ProgressView().accessibilityLabel("Downloading \(track.title)")
+                                } else if audio.isDownloaded(track) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityLabel("Available offline")
+                                } else {
+                                    Button {
+                                        Task {
+                                            do { try await audio.keepOffline(track) }
+                                            catch { downloadError = error.localizedDescription }
+                                        }
+                                    } label: {
+                                        Image(systemName: "arrow.down.circle")
+                                            .font(.title3)
+                                            .frame(width: 44, height: 44)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Keep \(track.title) offline")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Release")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
+        .task(id: reload) {
+            loading = true
+            failed = false
+            do {
+                let found = try await OpenMusicCatalog().tracks(in: album)
+                try Task.checkCancellation()
+                tracks = found
+                loading = false
+            } catch {
+                if !Task.isCancelled {
+                    failed = true
+                    loading = false
+                }
+            }
+        }
+        .alert("Download failed", isPresented: Binding(
+            get: { downloadError != nil }, set: { if !$0 { downloadError = nil } }
+        )) {
+            Button("OK", role: .cancel) { downloadError = nil }
+        } message: { Text(downloadError ?? "") }
+    }
+}
+
+struct CatalogArtwork: View {
+    let url: URL
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Color(red: 0.79, green: 0.70, blue: 1)
+                    Image(systemName: "music.note")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.black.opacity(0.75))
+                }
+            }
+        }
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}

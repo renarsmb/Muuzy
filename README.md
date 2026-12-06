@@ -14,9 +14,9 @@ Open `Muuzy.xcodeproj` in Xcode 16 or later. Select the **Muuzy** scheme and an 
 
 - In **Home → Now Playing**, press play to hear the bundled original demo track, *Midnight Loop*.
 - In **Library**, use **Import Audio** to add tracks from Files. Muuzy keeps a local copy.
-- In **Search**, look up songs or artists in your local library and Time Machine picks, and open a Spotify search.
+- In **Search**, browse the free music catalog or look up a local song, artist, release, or genre.
 - In **Profile and Settings → Customize Player**, pick a theme or accent and drag to reorder the playback controls.
-- In **Home → Time Machine**, choose a decade or year. Tap a curated pick to look it up in Spotify.
+- In **Home → Time Machine**, choose a decade or year. Tap a curated pick to search inside Muuzy.
 
 ## Edit the player
 
@@ -35,7 +35,9 @@ Open **Library → Playlist Mix**, create a playlist, and add songs from your lo
 
 ## Playback without a subscription
 
-The demo and files you import play inside Muuzy without signing in. Spotify links open the Spotify app or website. Playback there follows your Spotify account's plan.
+Muuzy plays full tracks from the Internet Archive’s Free Music Archive and Netlabels collections without an account. Open **Search**, choose a release, then play a track or use the download button to keep it offline in **Library**. Saved tracks can also be used in Playlist Mix. Release and track details show the artist and license.
+
+This catalog focuses on independent and openly licensed releases. It does not include Spotify’s or Apple Music’s subscription catalogs. The demo and imported files are also available offline.
 
 ## Build from Windows
 

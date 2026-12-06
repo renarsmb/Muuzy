@@ -7,8 +7,12 @@ struct LocalSong: Identifiable {
     let title: String
     let artist: String
     var isDemo = false
+    var catalogTrack: CatalogTrack?
     var id: URL { url }
-    var libraryKey: String { isDemo ? "demo:midnight-loop" : "file:" + url.lastPathComponent }
+    var libraryKey: String {
+        if let catalogTrack { return "catalog:" + catalogTrack.id }
+        return isDemo ? "demo:midnight-loop" : "file:" + url.lastPathComponent
+    }
 }
 
 @MainActor
@@ -19,6 +23,8 @@ final class AudioLibrary: ObservableObject {
     @Published private(set) var time: TimeInterval = 0
     @Published private(set) var duration: TimeInterval = 0
     @Published var error: String?
+    @Published private(set) var buffering = false
+    @Published private(set) var downloading: Set<String> = []
 
     @Published private(set) var mixName: String?
     @Published private(set) var mixingInto: String?
@@ -46,6 +52,10 @@ final class AudioLibrary: ObservableObject {
     private var activeMixID: UUID?
     private var isPreview = false
     private var previewStop: Double?
+    private var streamingPlayer: AVPlayer?
+    private var streamCompletion: AnyCancellable?
+    private var onlineQueue: [CatalogTrack] = []
+    private var onlinePosition = 0
 
     init() {
         reload()
@@ -64,6 +74,49 @@ final class AudioLibrary: ObservableObject {
         return folder
     }
 
+    private func downloadFolder() throws -> URL {
+        let folder = try songFolder().deletingLastPathComponent().appending(path: "OpenMusic")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private func downloadedSongs() throws -> [LocalSong] {
+        let folders = try FileManager.default.contentsOfDirectory(
+            at: downloadFolder(), includingPropertiesForKeys: nil, options: .skipsHiddenFiles
+        )
+        return folders.compactMap { folder in
+            guard let data = try? Data(contentsOf: folder.appending(path: "Track.json")),
+                  let track = try? JSONDecoder().decode(CatalogTrack.self, from: data) else { return nil }
+            let audio = folder.appending(component: "Audio." + track.mediaURL.pathExtension)
+            guard FileManager.default.fileExists(atPath: audio.path) else { return nil }
+            return LocalSong(url: audio, title: track.title, artist: track.artist, catalogTrack: track)
+        }
+    }
+
+    func isDownloaded(_ track: CatalogTrack) -> Bool {
+        songs.contains { $0.catalogTrack?.id == track.id }
+    }
+
+    func keepOffline(_ track: CatalogTrack) async throws {
+        guard !isDownloaded(track), downloading.insert(track.id).inserted else { return }
+        defer { downloading.remove(track.id) }
+        let source = try await OpenMusicCatalog().download(track)
+        let folder = try downloadFolder().appending(component: UUID().uuidString)
+        let staged = folder.deletingLastPathComponent().appending(component: "." + folder.lastPathComponent)
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: false)
+        do {
+            let audio = staged.appending(component: "Audio." + track.mediaURL.pathExtension)
+            try FileManager.default.moveItem(at: source, to: audio)
+            _ = try AVAudioFile(forReading: audio)
+            try JSONEncoder().encode(track).write(to: staged.appending(path: "Track.json"), options: .atomic)
+            try FileManager.default.moveItem(at: staged, to: folder)
+            reload()
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            throw error
+        }
+    }
+
     private func reload() {
         do {
             let imported = try FileManager.default.contentsOfDirectory(
@@ -72,8 +125,11 @@ final class AudioLibrary: ObservableObject {
             )
             .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            songs = imported.map {
+            let files = imported.map {
                 LocalSong(url: $0, title: $0.deletingPathExtension().lastPathComponent, artist: "Imported audio")
+            }
+            songs = (files + (try downloadedSongs())).sorted {
+                $0.title.localizedStandardCompare($1.title) == .orderedAscending
             }
             if let demo = Bundle.main.url(forResource: "Midnight Loop", withExtension: "m4a") {
                 songs.insert(LocalSong(url: demo, title: "Midnight Loop", artist: "Muuzy · Demo track", isDemo: true), at: 0)
@@ -153,11 +209,61 @@ final class AudioLibrary: ObservableObject {
     }
 
     func play(_ song: LocalSong) {
-        if queuePosition != nil || selected?.id != song.id {
+        if streamingPlayer != nil || queuePosition != nil || selected?.id != song.id {
             guard load(song) else { return }
         }
+        stopStream()
         clearMix()
         start()
+    }
+
+    func playOpenTrack(_ track: CatalogTrack, queue: [CatalogTrack]) {
+        let tracks = queue.isEmpty ? [track] : queue
+        guard let index = tracks.firstIndex(where: { $0.id == track.id }) else { return }
+        do {
+            try activateAudioSession()
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
+
+        stopStream()
+        clearMix()
+        player?.disconnect()
+        player = nil
+        engine.stop()
+        onlineQueue = tracks
+        onlinePosition = index
+
+        let item = AVPlayerItem(url: track.mediaURL)
+        let stream = AVPlayer(playerItem: item)
+        streamingPlayer = stream
+        selected = LocalSong(url: track.mediaURL, title: track.title, artist: track.artist, catalogTrack: track)
+        duration = 0
+        time = 0
+        isPlaying = true
+        buffering = true
+        streamCompletion = NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.streamingPlayer?.currentItem === item else { return }
+                if self.onlineQueue.indices.contains(self.onlinePosition + 1) {
+                    self.playOpenTrack(self.onlineQueue[self.onlinePosition + 1], queue: self.onlineQueue)
+                } else {
+                    self.isPlaying = false
+                    self.buffering = false
+                    self.time = self.duration
+                }
+            }
+        stream.play()
+    }
+
+    private func stopStream() {
+        streamingPlayer?.pause()
+        streamingPlayer = nil
+        streamCompletion = nil
+        onlineQueue = []
+        buffering = false
     }
 
     func playMix(_ playlist: PlaylistMix, startingAt entry: UUID? = nil, preview: Bool = false) {
@@ -177,6 +283,7 @@ final class AudioLibrary: ObservableObject {
             return QueueItem(song: item.1, transition: settings)
         }
         guard load(items[position].song) else { return }
+        stopStream()
         clearMix()
         queue = items
         queueCount = items.count
@@ -223,12 +330,16 @@ final class AudioLibrary: ObservableObject {
         player?.applyHighPass(nil)
     }
 
+    private func activateAudioSession() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback)
+        try session.setActive(true)
+    }
+
     private func start() {
         guard let player else { return }
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback)
-            try session.setActive(true)
+            try activateAudioSession()
             if !engine.isRunning { try engine.start() }
             if time >= duration { seek(to: 0) }
             isPlaying = player.play()
@@ -243,6 +354,21 @@ final class AudioLibrary: ObservableObject {
     }
 
     func togglePlayback() {
+        if let stream = streamingPlayer {
+            if stream.timeControlStatus != .paused || buffering {
+                stream.pause()
+                buffering = false
+                isPlaying = false
+            } else if stream.currentItem?.status == .failed,
+                      onlineQueue.indices.contains(onlinePosition) {
+                playOpenTrack(onlineQueue[onlinePosition], queue: onlineQueue)
+            } else {
+                if duration > 0, time >= duration - 0.05 { stream.seek(to: .zero) }
+                stream.play()
+                isPlaying = true
+            }
+            return
+        }
         if player?.isPlaying == true {
             player?.pause()
             fade?.incoming.pause()
@@ -253,6 +379,13 @@ final class AudioLibrary: ObservableObject {
     }
 
     func seek(to position: TimeInterval) {
+        if let stream = streamingPlayer {
+            guard duration > 0 else { return }
+            let target = min(max(position, 0), duration)
+            stream.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+            time = target
+            return
+        }
         guard let player else { return }
         cancelFade()
         player.currentTime = min(max(position, 0), duration)
@@ -260,6 +393,13 @@ final class AudioLibrary: ObservableObject {
     }
 
     func step(by offset: Int) {
+        if streamingPlayer != nil {
+            let target = onlinePosition + offset
+            if onlineQueue.indices.contains(target) {
+                playOpenTrack(onlineQueue[target], queue: onlineQueue)
+            }
+            return
+        }
         if let position = queuePosition {
             let next = position + offset
             if queue.indices.contains(next), load(queue[next].song) {
@@ -275,6 +415,24 @@ final class AudioLibrary: ObservableObject {
     }
 
     func refresh() {
+        if let stream = streamingPlayer {
+            let length = stream.currentItem?.duration.seconds ?? 0
+            let head = stream.currentTime().seconds
+            if length.isFinite, length > 0 { duration = length }
+            if head.isFinite { time = head }
+            if stream.currentItem?.status == .failed {
+                if isPlaying || buffering {
+                    self.error = "Couldn’t load this track from Internet Archive."
+                    stream.pause()
+                }
+                buffering = false
+                isPlaying = false
+            } else {
+                buffering = stream.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                isPlaying = stream.timeControlStatus != .paused
+            }
+            return
+        }
         guard let player else { return }
         if player.isPlaying || isPlaying { time = player.currentTime }
         isPlaying = player.isPlaying

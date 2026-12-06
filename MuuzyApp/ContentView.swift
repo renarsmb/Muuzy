@@ -125,7 +125,7 @@ struct ContentView: View {
         .onReceive(timer) { _ in audio.refresh() }
         .onChange(of: audio.selected?.id) { _, _ in seeking = false }
         .fullScreenCover(isPresented: $customization) {
-            ThemeEditor(store: themeStore, audio: audio, artwork: AnyView(deviceFace),
+            ThemeEditor(store: themeStore, audio: audio, artwork: AnyView(playerArtwork),
                         controls: controls.map { control in
                             switch control {
                             case .previous: .previous
@@ -306,7 +306,7 @@ struct ContentView: View {
             switch homeSection {
             case .player:
                 if let custom = themeStore.activeTheme {
-                    ThemeCanvas(theme: custom, audio: audio, artwork: AnyView(deviceFace))
+                    ThemeCanvas(theme: custom, audio: audio, artwork: AnyView(playerArtwork))
                 } else {
                     playerPage
                 }
@@ -338,13 +338,21 @@ struct ContentView: View {
 
     private var playerPage: some View {
         Group {
-            deviceFace
+            playerArtwork
             VStack(alignment: .leading, spacing: 8) {
                 Text(audio.selected?.title ?? "Choose a song")
                     .font(.system(.largeTitle, design: .rounded, weight: .black))
                     .accessibilityAddTraits(.isHeader)
                 Text(audio.selected?.artist ?? "Import audio from your library.")
                     .foregroundStyle(.secondary)
+                if let track = audio.selected?.catalogTrack {
+                    Text("\(track.album) · \(track.licenseLabel) · Internet Archive")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if audio.buffering {
+                    ProgressView("Buffering")
+                        .font(.footnote)
+                }
                 if let name = audio.mixName, let position = audio.queuePosition {
                     Text(audio.mixingInto.map { "Mixing into \($0)" }
                          ?? "\(name) · \(position + 1) of \(audio.queueCount)")
@@ -406,6 +414,18 @@ struct ContentView: View {
                 }
                 .padding(.top, 8)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var playerArtwork: some View {
+        if let track = audio.selected?.catalogTrack {
+            CatalogArtwork(url: track.artworkURL)
+                .frame(maxWidth: .infinity)
+                .frame(height: 228)
+                .clipShape(RoundedRectangle(cornerRadius: 27))
+        } else {
+            deviceFace
         }
     }
 
@@ -496,7 +516,8 @@ struct ContentView: View {
             year.map { track.year == $0 } ?? era.years.contains(track.year)
         }
         return Group {
-            TimeMachineScene(yearLabel: year.map { String($0) } ?? era.decade, track: tracks.first)
+            TimeMachineScene(yearLabel: year.map { String($0) } ?? era.decade, track: tracks.first,
+                             onSelect: searchForEraTrack)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
@@ -577,10 +598,6 @@ struct ContentView: View {
         let localMatches = audio.songs.filter {
             $0.title.localizedStandardContains(query) || $0.artist.localizedStandardContains(query)
         }
-        let eraMatches = EraTrack.picks.filter {
-            $0.title.localizedStandardContains(query) || $0.artist.localizedStandardContains(query)
-        }
-
         return Group {
             Text("Search")
                 .font(.title2.bold())
@@ -589,7 +606,7 @@ struct ContentView: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                TextField("Song or artist", text: $searchQuery)
+                TextField("Artist, release, or genre", text: $searchQuery)
                     .submitLabel(.search)
             }
             .padding(12)
@@ -599,28 +616,13 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
 
-            if query.isEmpty {
-                Text("Search your library and Time Machine picks.")
-                    .foregroundStyle(.secondary)
-            } else if localMatches.isEmpty && eraMatches.isEmpty {
-                Text("No matches in your local library or Time Machine picks.")
-                    .foregroundStyle(.secondary)
-            } else {
-                if !localMatches.isEmpty {
-                    Text("Library").font(.headline).accessibilityAddTraits(.isHeader)
-                    ForEach(localMatches, content: localSongRow)
-                }
-                if !eraMatches.isEmpty {
-                    Text("Time Machine").font(.headline).accessibilityAddTraits(.isHeader)
-                    ForEach(eraMatches, content: eraTrackRow)
-                }
+            if !query.isEmpty && !localMatches.isEmpty {
+                Text("From your library").font(.headline).accessibilityAddTraits(.isHeader)
+                ForEach(localMatches, content: localSongRow)
             }
-
-            if !query.isEmpty, let url = EraTrack.spotifySearchURL(for: query) {
-                Link(destination: url) {
-                    Label("Search on Spotify", systemImage: "arrow.up.right")
-                }
-                .buttonStyle(.bordered)
+            OpenCatalogView(audio: audio, query: query) {
+                homeSection = .player
+                page = .home
             }
         }
     }
@@ -664,15 +666,19 @@ struct ContentView: View {
         .buttonStyle(.plain)
     }
 
-    @ViewBuilder
+    private func searchForEraTrack(_ track: EraTrack) {
+        searchQuery = "\(track.title) \(track.artist)"
+        page = .search
+    }
+
     private func eraTrackRow(_ track: EraTrack) -> some View {
-        if let url = track.spotifyURL {
-            Link(destination: url) {
-                songRow(track.title, detail: "\(track.artist) · \(track.year)", icon: "arrow.up.right")
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens Spotify search")
+        Button {
+            searchForEraTrack(track)
+        } label: {
+            songRow(track.title, detail: "\(track.artist) · \(track.year)", icon: "magnifyingglass")
         }
+        .buttonStyle(.plain)
+        .accessibilityHint("Searches for the track in Muuzy")
     }
 
     private func songRow(_ title: String, detail: String, icon: String) -> some View {

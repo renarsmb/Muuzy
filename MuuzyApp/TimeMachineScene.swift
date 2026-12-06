@@ -3,6 +3,7 @@ import SwiftUI
 struct TimeMachineScene: View {
     let yearLabel: String
     let track: EraTrack?
+    let onSelect: (EraTrack) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .title2) private var titleHeight = 58.0
@@ -34,8 +35,8 @@ struct TimeMachineScene: View {
                     .accessibilityLabel("Time Machine")
                     .accessibilityAddTraits(.isHeader)
 
-                    if let track, let url = track.spotifyURL {
-                        featured(track, url: url)
+                    if let track {
+                        featured(track)
                     } else {
                         Text(yearLabel)
                             .font(.system(.title3, design: .monospaced, weight: .heavy))
@@ -74,10 +75,12 @@ struct TimeMachineScene: View {
         .accessibilityHidden(true)
     }
 
-    private func featured(_ track: EraTrack, url: URL) -> some View {
-        Link(destination: url) {
+    private func featured(_ track: EraTrack) -> some View {
+        Button {
+            onSelect(track)
+        } label: {
             HStack(alignment: .center, spacing: 9) {
-                Image(systemName: "play.fill")
+                Image(systemName: "magnifyingglass")
                     .font(.system(size: 17, weight: .black))
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
@@ -98,7 +101,7 @@ struct TimeMachineScene: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Opens Spotify search")
+        .accessibilityHint("Searches for the track in Muuzy")
     }
 }
 

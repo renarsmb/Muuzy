@@ -51,18 +51,6 @@ struct EraTrack: Identifiable {
     let year: Int
     var id: String { "\(year)-\(title)" }
 
-    var spotifyURL: URL? {
-        Self.spotifySearchURL(for: "\(title) \(artist)")
-    }
-
-    static func spotifySearchURL(for query: String) -> URL? {
-        guard let encoded = query.addingPercentEncoding(
-            withAllowedCharacters: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-        ) else { return nil }
-
-        return URL(string: "https://open.spotify.com/search/\(encoded)")
-    }
-
     // Curated examples by original release year.
     static let picks: [Self] = [
         .init(title: "Bohemian Rhapsody", artist: "Queen", year: 1975),
