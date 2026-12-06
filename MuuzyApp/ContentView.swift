@@ -424,14 +424,12 @@ struct ContentView: View {
     }
 
     private var timeMachine: some View {
-        Group {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Time Machine")
-                    .font(.system(.largeTitle, design: .rounded, weight: .black))
-                    .accessibilityAddTraits(.isHeader)
-                Text("Pick a decade or year to change the player and explore music from that era.")
-                    .foregroundStyle(.secondary)
-            }
+        let tracks = EraTrack.picks.filter { track in
+            year.map { track.year == $0 } ?? era.years.contains(track.year)
+        }
+        return Group {
+            TimeMachineScene(yearLabel: year.map { String($0) } ?? era.decade, track: tracks.first)
+
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
                     ForEach(Era.allCases) { entry in
@@ -465,19 +463,15 @@ struct ContentView: View {
                     Text(String(year)).tag(year)
                 }
             }
-            deviceFace
-
-            let tracks = EraTrack.picks.filter { track in
-                year.map { track.year == $0 } ?? era.years.contains(track.year)
-            }
-            Text(year.map { "Picks from \($0)" } ?? "Picks from the \(era.decade)")
-                .font(.title2.bold())
-                .accessibilityAddTraits(.isHeader)
-            if tracks.isEmpty {
+            if tracks.count > 1 {
+                Text(year.map { "More from \($0)" } ?? "More from the \(era.decade)")
+                    .font(.system(.title2, design: .rounded, weight: .black))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(tracks.dropFirst(), content: eraTrackRow)
+            } else if tracks.isEmpty {
                 Text("No curated picks for this year yet. Try the whole decade to see more.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(tracks, content: eraTrackRow)
         }
     }
 

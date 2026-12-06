@@ -80,6 +80,7 @@ struct EraTrack: Identifiable {
         .init(title: "Since U Been Gone", artist: "Kelly Clarkson", year: 2004),
         .init(title: "Paper Planes", artist: "M.I.A.", year: 2007),
         .init(title: "Rolling in the Deep", artist: "Adele", year: 2010),
+        .init(title: "Headlines", artist: "Drake", year: 2011),
         .init(title: "Get Lucky", artist: "Daft Punk", year: 2013),
         .init(title: "bad guy", artist: "Billie Eilish", year: 2019),
         .init(title: "good 4 u", artist: "Olivia Rodrigo", year: 2021),
