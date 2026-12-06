@@ -44,6 +44,46 @@ struct ContentView: View {
         }
     }
 
+    private enum LibraryFilter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case downloads = "Downloads"
+        case files = "Files"
+
+        var id: Self { self }
+
+        func includes(_ song: LocalSong) -> Bool {
+            switch self {
+            case .all: true
+            case .downloads: song.catalogTrack != nil
+            case .files: song.catalogTrack == nil && !song.isDemo
+            }
+        }
+
+        var emptyMessage: String {
+            switch self {
+            case .all: "Import audio or download a track from Search."
+            case .downloads: "Download tracks from Search to listen offline."
+            case .files: "Import songs from the Files app."
+            }
+        }
+    }
+
+    private struct BrowseGenre: Identifiable {
+        let title: String
+        let symbol: String
+        let tint: Color
+        var id: String { title }
+    }
+
+    private let genres = [
+        BrowseGenre(title: "Electronic", symbol: "waveform.path", tint: Color(red: 0.27, green: 0.28, blue: 0.68)),
+        BrowseGenre(title: "Jazz", symbol: "music.note", tint: Color(red: 0.48, green: 0.20, blue: 0.36)),
+        BrowseGenre(title: "Hip Hop", symbol: "mic.fill", tint: Color(red: 0.40, green: 0.31, blue: 0.15)),
+        BrowseGenre(title: "Rock", symbol: "guitars.fill", tint: Color(red: 0.48, green: 0.21, blue: 0.23)),
+        BrowseGenre(title: "Classical", symbol: "pianokeys", tint: Color(red: 0.20, green: 0.33, blue: 0.49)),
+        BrowseGenre(title: "Ambient", symbol: "sparkles", tint: Color(red: 0.14, green: 0.39, blue: 0.37))
+    ]
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title) private var wordmarkSize = 39.0
@@ -60,6 +100,7 @@ struct ContentView: View {
     @State private var showingPlayer = false
     @State private var editingFromPlayer = false
     @State private var searchQuery = ""
+    @State private var libraryFilter: LibraryFilter = .all
     @State private var customization = false
     @State private var showingEraSettings = false
     @State private var importing = false
@@ -280,22 +321,17 @@ struct ContentView: View {
                 .buttonStyle(PlayerGlassButtonStyle())
                 timeMachine
             } else {
-                Button {
-                    showingTimeMachine = true
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.title2.weight(.bold))
-                            .accessibilityHidden(true)
-                        Text("Time Machine")
-                            .font(.system(.title3, design: .rounded, weight: .black))
-                        Spacer()
-                        Image(systemName: "chevron.right").accessibilityHidden(true)
+                HStack(spacing: 10) {
+                    discoveryShortcut("Time Machine", symbol: "clock.arrow.circlepath", color: lavender) {
+                        showingTimeMachine = true
                     }
-                    .padding(15)
-                    .playerGlass(cornerRadius: 23, interactive: true, tint: lavender.opacity(0.28))
+                    discoveryShortcut("Playlist Mix", symbol: "waveform.path", color: pink) {
+                        showingMixes = true
+                    }
                 }
-                .buttonStyle(.plain)
+                .pairedGlass(spacing: 8)
+
+                OpenCatalogView(audio: audio, query: "", popularPreview: true)
 
                 if !audio.availableRecents.isEmpty {
                     VStack(alignment: .leading, spacing: 9) {
@@ -313,7 +349,6 @@ struct ContentView: View {
                     }
                 }
 
-                OpenCatalogView(audio: audio, query: "", popularPreview: true)
                 Button("Explore more music", systemImage: "magnifyingglass") {
                     searchQuery = ""
                     page = .search
@@ -321,6 +356,29 @@ struct ContentView: View {
                 .buttonStyle(PlayerGlassButtonStyle())
             }
         }
+    }
+
+    private func discoveryShortcut(_ title: String, symbol: String, color: Color,
+                                   action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(ink)
+                    .frame(width: 35, height: 35)
+                    .background(color, in: RoundedRectangle(cornerRadius: 9))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+            }
+            .padding(7)
+            .frame(maxWidth: .infinity, minHeight: 49, alignment: .leading)
+            .contentShape(Rectangle())
+            .playerGlass(cornerRadius: 16, interactive: true, tint: color.opacity(0.13))
+        }
+        .buttonStyle(.plain)
     }
 
     private var themeEditor: some View {
@@ -390,7 +448,7 @@ struct ContentView: View {
 
     private var playerPage: some View {
         Group {
-            playerArtwork
+            playerCover
             VStack(alignment: .leading, spacing: 8) {
                 Text(audio.selected?.title ?? "Choose a song")
                     .font(.system(.largeTitle, design: .rounded, weight: .black))
@@ -436,7 +494,7 @@ struct ContentView: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
 
-                HStack(spacing: 12) {
+                HStack(spacing: 20) {
                     ForEach(controls) { control in
                         Button {
                             switch control {
@@ -446,9 +504,10 @@ struct ContentView: View {
                             }
                         } label: {
                             Image(systemName: control.symbol(playing: audio.isPlaying))
-                                .font(.system(size: control == .playback ? 25 : 20, weight: .semibold))
-                                .frame(maxWidth: .infinity, minHeight: 60)
-                                .playerGlass(cornerRadius: 30, interactive: true,
+                                .font(.system(size: control == .playback ? 27 : 21, weight: .semibold))
+                                .frame(width: control == .playback ? 68 : 51,
+                                       height: control == .playback ? 68 : 51)
+                                .playerGlass(cornerRadius: 34, interactive: true,
                                              tint: control == .playback ? activeGlassTint : nil)
                         }
                         .buttonStyle(.plain)
@@ -457,8 +516,23 @@ struct ContentView: View {
                     }
                 }
                 .pairedGlass(spacing: 8)
-                .padding(.top, 8)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 10)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var playerCover: some View {
+        if let track = audio.selected?.catalogTrack {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    CatalogArtwork(url: track.artworkURL)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 22))
+        } else {
+            deviceFace
         }
     }
 
@@ -601,10 +675,11 @@ struct ContentView: View {
     }
 
     private var library: some View {
-        Group {
+        let filtered = audio.songs.filter(libraryFilter.includes)
+        return Group {
             HStack {
                 Text("Your Library")
-                    .font(.title2.bold())
+                    .font(.system(.title2, design: .rounded, weight: .black))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button {
@@ -612,20 +687,34 @@ struct ContentView: View {
                 } label: {
                     Label("Import Audio", systemImage: "plus")
                 }
-                .buttonStyle(PlayerGlassButtonStyle())
+                .buttonStyle(PlayerGlassButtonStyle(tint: lavender.opacity(0.16)))
             }
-            if audio.songs.isEmpty {
-                Text("Import an audio file from Files to start listening.")
-                    .foregroundStyle(.secondary)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(LibraryFilter.allCases) { filter in
+                        Button(filter.rawValue) { libraryFilter = filter }
+                            .buttonStyle(PlayerGlassButtonStyle(tint: libraryFilter == filter ? activeGlassTint : nil))
+                            .accessibilityAddTraits(libraryFilter == filter ? .isSelected : [])
+                    }
+                }
+                .pairedGlass(spacing: 5)
+                .padding(.vertical, 2)
             }
-            Button {
+
+            discoveryShortcut("Playlist Mix", symbol: "waveform.path", color: pink) {
                 showingMixes = true
-            } label: {
-                Label("Playlist Mix", systemImage: "music.note.list")
-                    .font(.headline)
             }
-            .buttonStyle(PlayerGlassButtonStyle())
-            ForEach(audio.songs, content: localSongRow)
+
+            if filtered.isEmpty {
+                Text(libraryFilter.emptyMessage).foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(filtered) { song in
+                        localSongRow(song)
+                    }
+                }
+            }
         }
     }
 
@@ -648,11 +737,49 @@ struct ContentView: View {
             .padding(13)
             .playerGlass(cornerRadius: 22)
 
+            if query.isEmpty {
+                genreGrid
+            }
             if !query.isEmpty && !localMatches.isEmpty {
                 Text("From your library").font(.headline).accessibilityAddTraits(.isHeader)
                 ForEach(localMatches, content: localSongRow)
             }
             OpenCatalogView(audio: audio, query: query)
+        }
+    }
+
+    private var genreGrid: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text("Browse by genre")
+                .font(.system(.title2, design: .rounded, weight: .black))
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 10)], spacing: 10) {
+                ForEach(genres) { genre in
+                    Button {
+                        searchQuery = genre.title
+                    } label: {
+                        ZStack(alignment: .bottomTrailing) {
+                            LinearGradient(colors: [genre.tint, genre.tint.opacity(0.72)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                            Image(systemName: genre.symbol)
+                                .font(.system(size: 46, weight: .bold))
+                                .rotationEffect(.degrees(-15))
+                                .foregroundStyle(.white.opacity(0.22))
+                                .offset(x: 4, y: 7)
+                                .accessibilityHidden(true)
+                            Text(genre.title)
+                                .font(.subheadline.weight(.heavy))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                .padding(12)
+                        }
+                        .frame(minHeight: 74)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Searches the free catalog")
+                }
+            }
         }
     }
 
@@ -684,7 +811,38 @@ struct ContentView: View {
         Button {
             audio.play(song)
         } label: {
-            songRow(song.title, detail: song.artist, icon: "play.fill")
+            HStack(spacing: 11) {
+                Group {
+                    if let track = song.catalogTrack {
+                        CatalogArtwork(url: track.artworkURL)
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8).fill(lavender.opacity(0.25))
+                            Image(systemName: "music.note").font(.body.weight(.semibold))
+                        }
+                    }
+                }
+                .frame(width: 43, height: 43)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                if audio.selected?.id == song.id && audio.isPlaying {
+                    Image(systemName: "waveform")
+                        .accessibilityLabel("Playing")
+                } else {
+                    Image(systemName: "play.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

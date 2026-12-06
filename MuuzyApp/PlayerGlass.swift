@@ -73,20 +73,20 @@ struct PlayerGlassBackdrop: View {
         ZStack {
             LinearGradient(
                 colors: isDark
-                    ? [Color(red: 0.07, green: 0.12, blue: 0.22), Color(red: 0.08, green: 0.075, blue: 0.16)]
-                    : [Color(red: 0.80, green: 0.90, blue: 1), Color(red: 0.96, green: 0.92, blue: 0.98)],
+                    ? [Color(red: 0.09, green: 0.10, blue: 0.15), Color(red: 0.045, green: 0.049, blue: 0.062)]
+                    : [Color(red: 0.87, green: 0.91, blue: 0.99), Color(red: 0.97, green: 0.97, blue: 0.99)],
                 startPoint: .topLeading, endPoint: .bottomTrailing
             )
             RadialGradient(
-                colors: [accent.opacity(isDark ? 0.23 : 0.46), .clear],
+                colors: [accent.opacity(isDark ? 0.12 : 0.22), .clear],
                 center: .init(x: 0.95, y: 0.23), startRadius: 8, endRadius: 300
             )
             RadialGradient(
-                colors: [Color(red: 0.61, green: 0.49, blue: 1).opacity(isDark ? 0.23 : 0.39), .clear],
+                colors: [Color(red: 0.61, green: 0.49, blue: 1).opacity(isDark ? 0.16 : 0.21), .clear],
                 center: .init(x: 0.18, y: 0.84), startRadius: 3, endRadius: 330
             )
             RadialGradient(
-                colors: [Color(red: 0.33, green: 0.86, blue: 1).opacity(isDark ? 0.17 : 0.32), .clear],
+                colors: [Color(red: 0.33, green: 0.86, blue: 1).opacity(isDark ? 0.09 : 0.16), .clear],
                 center: .init(x: 0.91, y: 0.85), startRadius: 0, endRadius: 250
             )
         }

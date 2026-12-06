@@ -33,14 +33,23 @@ struct OpenCatalogView: View {
             } else if releases.isEmpty {
                 Text("No releases found. Try an artist, release title, or genre.")
                     .foregroundStyle(.secondary)
-            } else {
-                LazyVStack(spacing: 10) {
-                    ForEach(releases.prefix(popularPreview ? 4 : releases.count)) { album in
-                        Button { selected = album } label: {
-                            releaseRow(album)
+            } else if popularPreview {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 13) {
+                        ForEach(releases.prefix(8)) { album in
+                            Button { selected = album } label: { releaseCover(album) }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("Shows playable tracks")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Shows playable tracks")
+                    }
+                    .padding(.bottom, 3)
+                }
+            } else {
+                LazyVStack(spacing: 7) {
+                    ForEach(releases) { album in
+                        Button { selected = album } label: { releaseRow(album) }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Shows playable tracks")
                     }
                 }
             }
@@ -74,6 +83,23 @@ struct OpenCatalogView: View {
                 failed = true
             }
         }
+    }
+
+    private func releaseCover(_ album: CatalogRelease) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            CatalogArtwork(url: album.artworkURL)
+                .frame(width: 138, height: 138)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            Text(album.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2, reservesSpace: true)
+            Text(album.artist)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(width: 138, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private func releaseRow(_ album: CatalogRelease) -> some View {
