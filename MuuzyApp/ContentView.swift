@@ -44,11 +44,6 @@ struct ContentView: View {
         }
     }
 
-    private enum HomeSection: String, CaseIterable {
-        case player = "Now Playing"
-        case machine = "Time Machine"
-    }
-
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title) private var wordmarkSize = 39.0
@@ -61,7 +56,9 @@ struct ContentView: View {
     @AppStorage("muuzy.accent") private var accentName = "Era"
     @AppStorage("muuzy.controls") private var controlOrder = "previous,playback,next"
     @State private var page: Page = .home
-    @State private var homeSection: HomeSection = .player
+    @State private var showingTimeMachine = false
+    @State private var showingPlayer = false
+    @State private var editingFromPlayer = false
     @State private var searchQuery = ""
     @State private var customization = false
     @State private var showingEraSettings = false
@@ -115,7 +112,7 @@ struct ContentView: View {
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity)
             }
-            .id(page)
+            .id(page == .home && showingTimeMachine ? "Time Machine" : page.rawValue)
             .scrollDismissesKeyboard(.interactively)
             if page != .profile { nowPlayingPill }
             navigation
@@ -124,23 +121,11 @@ struct ContentView: View {
         .tint(isDark ? accent : ink)
         .onReceive(timer) { _ in audio.refresh() }
         .onChange(of: audio.selected?.id) { _, _ in seeking = false }
-        .fullScreenCover(isPresented: $customization) {
-            ThemeEditor(store: themeStore, audio: audio, artwork: AnyView(playerArtwork),
-                        controls: controls.map { control in
-                            switch control {
-                            case .previous: .previous
-                            case .playback: .playPause
-                            case .next: .next
-                            }
-                        })
-        }
+        .fullScreenCover(isPresented: $customization) { themeEditor }
+        .sheet(isPresented: $showingPlayer, onDismiss: { seeking = false }) { playerOverlay }
         .sheet(isPresented: $showingEraSettings) { eraSettings }
         .sheet(isPresented: $showingMixes) {
-            PlaylistMixView(store: mixStore, audio: audio) {
-                homeSection = .player
-                page = .home
-                showingMixes = false
-            }
+            PlaylistMixView(store: mixStore, audio: audio) { showingMixes = false }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) {
             switch $0 {
@@ -205,8 +190,7 @@ struct ContentView: View {
     private var nowPlayingPill: some View {
         HStack(spacing: 10) {
             Button {
-                page = .home
-                homeSection = .player
+                showingPlayer = true
             } label: {
                 HStack(spacing: 9) {
                     Image(systemName: "music.note")
@@ -231,7 +215,7 @@ struct ContentView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Opens Now Playing")
+            .accessibilityHint("Opens the full player")
             Button {
                 audio.togglePlayback()
             } label: {
@@ -247,6 +231,11 @@ struct ContentView: View {
         .padding(.leading, 9)
         .padding(.trailing, 4)
         .playerGlass(cornerRadius: 23)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 16).onEnded { drag in
+                if Self.opensPlayer(for: drag.translation) { showingPlayer = true }
+            }
+        )
         .frame(maxWidth: 560)
         .padding(.horizontal, 16)
         .padding(.bottom, 7)
@@ -256,6 +245,7 @@ struct ContentView: View {
         HStack(spacing: 0) {
             ForEach(Page.allCases) { item in
                 Button {
+                    if item == .home { showingTimeMachine = false }
                     page = item
                 } label: {
                     Image(systemName: item.symbol(selected: page == item))
@@ -290,50 +280,132 @@ struct ContentView: View {
         .padding(.bottom, 6)
     }
 
+    private static func opensPlayer(for translation: CGSize) -> Bool {
+        translation.height <= -28 && -translation.height > abs(translation.width)
+    }
+
     private var home: some View {
         Group {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 9) {
-                    homeButton(.player, icon: "play.circle.fill")
-                    homeButton(.machine, icon: "clock.arrow.circlepath")
+            if showingTimeMachine {
+                Button {
+                    showingTimeMachine = false
+                } label: {
+                    Label("Home", systemImage: "chevron.left")
+                        .font(.subheadline.weight(.bold))
                 }
-                VStack(spacing: 9) {
-                    homeButton(.player, icon: "play.circle.fill")
-                    homeButton(.machine, icon: "clock.arrow.circlepath")
+                .buttonStyle(.bordered)
+                timeMachine
+            } else {
+                Button {
+                    showingTimeMachine = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.title2.weight(.bold))
+                            .accessibilityHidden(true)
+                        Text("Time Machine")
+                            .font(.system(.title3, design: .rounded, weight: .black))
+                        Spacer()
+                        Image(systemName: "chevron.right").accessibilityHidden(true)
+                    }
+                    .foregroundStyle(ink)
+                    .padding(14)
+                    .background(lavender, in: RoundedRectangle(cornerRadius: 19))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 19).strokeBorder(ink, lineWidth: 2)
+                            .allowsHitTesting(false)
+                    }
                 }
-            }
+                .buttonStyle(.plain)
 
-            switch homeSection {
-            case .player:
-                if let custom = themeStore.activeTheme {
-                    ThemeCanvas(theme: custom, audio: audio, artwork: AnyView(playerArtwork))
-                } else {
-                    playerPage
+                if !audio.availableRecents.isEmpty {
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text("Recently played")
+                            .font(.system(.title2, design: .rounded, weight: .black))
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(audio.availableRecents.prefix(5)) { track in
+                            Button {
+                                audio.playRecent(track)
+                            } label: {
+                                songRow(track.title, detail: track.artist, icon: "play.fill")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
-            case .machine: timeMachine
+
+                OpenCatalogView(audio: audio, query: "", popularPreview: true)
+                Button("Explore more music", systemImage: "magnifyingglass") {
+                    searchQuery = ""
+                    page = .search
+                }
+                .buttonStyle(.bordered)
             }
         }
     }
 
-    private func homeButton(_ section: HomeSection, icon: String) -> some View {
-        let selected = homeSection == section
-        return Button {
-            homeSection = section
-        } label: {
-            Label(section.rawValue, systemImage: icon)
-                .font(.system(.subheadline, design: .rounded, weight: .bold))
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(selected ? ink : Color.primary)
-                .frame(maxWidth: .infinity, minHeight: 45)
-                .padding(.horizontal, 10)
-                .background(selected ? lavender : surface, in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(selected ? ink : outline, lineWidth: 1.5)
-                        .allowsHitTesting(false)
+    private var themeEditor: some View {
+        ThemeEditor(store: themeStore, audio: audio, artwork: AnyView(playerArtwork),
+                    controls: controls.map { control in
+                        switch control {
+                        case .previous: .previous
+                        case .playback: .playPause
+                        case .next: .next
+                        }
+                    })
+    }
+
+    private var playerOverlay: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Button {
+                    showingPlayer = false
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.subheadline.weight(.bold))
+                        .frame(width: 44, height: 44)
+                        .playerGlass(cornerRadius: 22, interactive: true)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Now Playing")
+                Spacer()
+                Text("Now Playing")
+                    .font(.system(.headline, design: .rounded, weight: .black))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button {
+                    editingFromPlayer = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.subheadline.weight(.bold))
+                        .frame(width: 44, height: 44)
+                        .playerGlass(cornerRadius: 22, interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Customize Player")
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 16)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let custom = themeStore.activeTheme {
+                        ThemeCanvas(theme: custom, audio: audio, artwork: AnyView(playerArtwork))
+                    } else {
+                        playerPage
+                    }
+                }
+                .frame(maxWidth: 560)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .background { pageBackground.ignoresSafeArea() }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationContentInteraction(.resizes)
+        .fullScreenCover(isPresented: $editingFromPlayer) { themeEditor }
     }
 
     private var playerPage: some View {
@@ -620,10 +692,7 @@ struct ContentView: View {
                 Text("From your library").font(.headline).accessibilityAddTraits(.isHeader)
                 ForEach(localMatches, content: localSongRow)
             }
-            OpenCatalogView(audio: audio, query: query) {
-                homeSection = .player
-                page = .home
-            }
+            OpenCatalogView(audio: audio, query: query)
         }
     }
 
@@ -658,8 +727,6 @@ struct ContentView: View {
     private func localSongRow(_ song: LocalSong) -> some View {
         Button {
             audio.play(song)
-            homeSection = .player
-            page = .home
         } label: {
             songRow(song.title, detail: song.artist, icon: "play.fill")
         }

@@ -3,7 +3,7 @@ import SwiftUI
 struct OpenCatalogView: View {
     @ObservedObject var audio: AudioLibrary
     let query: String
-    let onPlay: () -> Void
+    var popularPreview = false
 
     @State private var releases: [CatalogRelease] = []
     @State private var selected: CatalogRelease?
@@ -14,11 +14,11 @@ struct OpenCatalogView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(query.isEmpty ? "Discover free music" : "Free catalog")
+                Text(popularPreview ? "Popular releases" : query.isEmpty ? "Discover free music" : "Free catalog")
                     .font(.system(.title2, design: .rounded, weight: .black))
                     .accessibilityAddTraits(.isHeader)
                 if query.isEmpty {
-                    Text("Full tracks from Internet Archive")
+                    Text(popularPreview ? "From the free music catalog" : "Full tracks from Internet Archive")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -34,12 +34,14 @@ struct OpenCatalogView: View {
                 Text("No releases found. Try an artist, release title, or genre.")
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(releases) { album in
-                    Button { selected = album } label: {
-                        releaseRow(album)
+                LazyVStack(spacing: 10) {
+                    ForEach(releases.prefix(popularPreview ? 4 : releases.count)) { album in
+                        Button { selected = album } label: {
+                            releaseRow(album)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows playable tracks")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Shows playable tracks")
                 }
             }
         }
@@ -48,7 +50,6 @@ struct OpenCatalogView: View {
             CatalogReleaseView(album: album, audio: audio) { track, queue in
                 audio.playOpenTrack(track, queue: queue)
                 selected = nil
-                onPlay()
             }
         }
     }

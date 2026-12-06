@@ -15,6 +15,20 @@ struct LocalSong: Identifiable {
     }
 }
 
+struct RecentTrack: Identifiable, Codable {
+    let id: String
+    let title: String
+    let artist: String
+    let catalogTrack: CatalogTrack?
+
+    init(_ song: LocalSong) {
+        id = song.libraryKey
+        title = song.title
+        artist = song.artist
+        catalogTrack = song.catalogTrack
+    }
+}
+
 @MainActor
 final class AudioLibrary: ObservableObject {
     @Published private(set) var songs: [LocalSong] = []
@@ -25,6 +39,9 @@ final class AudioLibrary: ObservableObject {
     @Published var error: String?
     @Published private(set) var buffering = false
     @Published private(set) var downloading: Set<String> = []
+    @Published private(set) var recentTracks: [RecentTrack] = []
+
+    private static let historyKey = "muuzy.recentTracks"
 
     @Published private(set) var mixName: String?
     @Published private(set) var mixingInto: String?
@@ -58,9 +75,37 @@ final class AudioLibrary: ObservableObject {
     private var onlinePosition = 0
 
     init() {
+        if let data = UserDefaults.standard.data(forKey: Self.historyKey),
+           let history = try? JSONDecoder().decode([RecentTrack].self, from: data) {
+            recentTracks = history
+        }
         reload()
         if let first = songs.first {
             load(first)
+        }
+    }
+
+    var availableRecents: [RecentTrack] {
+        let localKeys = Set(songs.map(\.libraryKey))
+        return recentTracks.filter { $0.catalogTrack != nil || localKeys.contains($0.id) }
+    }
+
+    func playRecent(_ recent: RecentTrack) {
+        if let local = songs.first(where: { $0.libraryKey == recent.id }) {
+            play(local)
+        } else if let track = recent.catalogTrack {
+            playOpenTrack(track, queue: [track])
+        }
+    }
+
+    private func rememberPlayback() {
+        guard !isPreview, time >= 0.2, let selected,
+              recentTracks.first?.id != selected.libraryKey else { return }
+        var entries = recentTracks.filter { $0.id != selected.libraryKey }
+        entries.insert(RecentTrack(selected), at: 0)
+        recentTracks = Array(entries.prefix(20))
+        if let data = try? JSONEncoder().encode(recentTracks) {
+            UserDefaults.standard.set(data, forKey: Self.historyKey)
         }
     }
 
@@ -430,12 +475,14 @@ final class AudioLibrary: ObservableObject {
             } else {
                 buffering = stream.timeControlStatus == .waitingToPlayAtSpecifiedRate
                 isPlaying = stream.timeControlStatus != .paused
+                if stream.timeControlStatus == .playing { rememberPlayback() }
             }
             return
         }
         guard let player else { return }
         if player.isPlaying || isPlaying { time = player.currentTime }
         isPlaying = player.isPlaying
+        if isPlaying { rememberPlayback() }
     }
 
     private func transitionStart(for outgoing: MixDeck, settings: MixTransition) -> Double {

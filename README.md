@@ -22,7 +22,7 @@ Open `Muuzy.xcodeproj` in Xcode 16 or later. Select the **Muuzy** scheme and an 
 
 Tap the sliders button to open the full-screen editor. Select and drag elements on the canvas or use the inspector for precise placement, style, photos, and actions. Use **Preview** to try actions such as skipping or jumping ten seconds. Tap **Save** to apply, or hold it for **Save as Draft** and **Discard Changes**. Drafts and saved layouts are under **My Themes**.
 
-The Now Playing pill is available above the bottom bar on Home, Library, and Search.
+Tap the Now Playing pill or swipe up on it to open the full player from Home, Library, or Search. Swipe down to dismiss it without interrupting playback. Home shows recent listening, popular releases, and Time Machine.
 
 ## Mix a playlist
 
