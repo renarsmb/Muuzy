@@ -208,8 +208,8 @@ private struct ThemeCanvasItem: View {
             .onEnded { value in
                 guard size.width > 0, size.height > 0 else { return }
                 var moved = element
-                moved.x += value.translation.width / size.width
-                moved.y += value.translation.height / size.height
+                moved.x += Double(value.translation.width / size.width)
+                moved.y += Double(value.translation.height / size.height)
                 moved.keepOnCanvas()
                 onChange?(moved)
             }
@@ -238,10 +238,12 @@ private struct ThemeCanvasItem: View {
             .onEnded { value in
                 guard size.width > 0, size.height > 0 else { return }
                 var resized = element
-                resized.width += value.translation.width / size.width
-                resized.height += value.translation.height / size.height
-                resized.x += value.translation.width / size.width / 2
-                resized.y += value.translation.height / size.height / 2
+                let widthDelta = Double(value.translation.width / size.width)
+                let heightDelta = Double(value.translation.height / size.height)
+                resized.width += widthDelta
+                resized.height += heightDelta
+                resized.x += widthDelta * 0.5
+                resized.y += heightDelta * 0.5
                 resized.keepOnCanvas()
                 onChange?(resized)
             }
