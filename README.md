@@ -18,6 +18,12 @@ Open `Muuzy.xcodeproj` in Xcode 16 or later. Select the **Muuzy** scheme and an 
 - In **Profile and Settings → Customize Player**, pick a theme or accent and drag to reorder the playback controls.
 - In **Home → Time Machine**, choose a decade or year. Tap a curated pick to look it up in Spotify.
 
+## Edit the player
+
+Tap the sliders button to open the full-screen editor. Select and drag elements on the canvas or use the inspector for precise placement, style, photos, and actions. Use **Preview** to try actions such as skipping or jumping ten seconds. Tap **Save** to apply, or hold it for **Save as Draft** and **Discard Changes**. Drafts and saved layouts are under **My Themes**.
+
+The Now Playing pill is available above the bottom bar on Home, Library, and Search.
+
 ## Mix a playlist
 
 Open **Library → Playlist Mix**, create a playlist, and add songs from your local library. Use **Edit** to reorder the tracks. Each track pair has its own transition settings.

@@ -54,6 +54,7 @@ struct ContentView: View {
     @ScaledMetric(relativeTo: .title) private var wordmarkSize = 39.0
     @StateObject private var audio = AudioLibrary()
     @StateObject private var mixStore = PlaylistMixStore()
+    @StateObject private var themeStore = PlayerThemeStore()
     @AppStorage("muuzy.era") private var era: Era = .eighties
     @AppStorage("muuzy.year") private var storedYear = 0
     @AppStorage("muuzy.theme") private var themeOverride = 0
@@ -63,6 +64,7 @@ struct ContentView: View {
     @State private var homeSection: HomeSection = .player
     @State private var searchQuery = ""
     @State private var customization = false
+    @State private var showingEraSettings = false
     @State private var importing = false
     @State private var showingMixes = false
     @State private var seeking = false
@@ -115,13 +117,24 @@ struct ContentView: View {
             }
             .id(page)
             .scrollDismissesKeyboard(.interactively)
+            if page != .profile { nowPlayingPill }
             navigation
         }
         .background { pageBackground.ignoresSafeArea() }
         .tint(isDark ? accent : ink)
         .onReceive(timer) { _ in audio.refresh() }
         .onChange(of: audio.selected?.id) { _, _ in seeking = false }
-        .sheet(isPresented: $customization) { customizationSheet }
+        .fullScreenCover(isPresented: $customization) {
+            ThemeEditor(store: themeStore, audio: audio, artwork: AnyView(deviceFace),
+                        controls: controls.map { control in
+                            switch control {
+                            case .previous: .previous
+                            case .playback: .playPause
+                            case .next: .next
+                            }
+                        })
+        }
+        .sheet(isPresented: $showingEraSettings) { eraSettings }
         .sheet(isPresented: $showingMixes) {
             PlaylistMixView(store: mixStore, audio: audio) {
                 homeSection = .player
@@ -189,6 +202,56 @@ struct ContentView: View {
         .padding(.vertical, 8)
     }
 
+    private var nowPlayingPill: some View {
+        HStack(spacing: 10) {
+            Button {
+                page = .home
+                homeSection = .player
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "music.note")
+                        .foregroundStyle(ink)
+                        .frame(width: 31, height: 31)
+                        .background(accent, in: RoundedRectangle(cornerRadius: 10))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(audio.selected?.title ?? "Now Playing")
+                            .font(.subheadline.weight(.bold))
+                            .lineLimit(1)
+                        if let artist = audio.selected?.artist {
+                            Text(artist)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens Now Playing")
+            Button {
+                audio.togglePlayback()
+            } label: {
+                Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 17, weight: .bold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(audio.isPlaying ? "Pause" : "Play")
+            .disabled(audio.selected == nil)
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, 4)
+        .playerGlass(cornerRadius: 23)
+        .frame(maxWidth: 560)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 7)
+    }
+
     private var navigation: some View {
         HStack(spacing: 0) {
             ForEach(Page.allCases) { item in
@@ -241,7 +304,12 @@ struct ContentView: View {
             }
 
             switch homeSection {
-            case .player: playerPage
+            case .player:
+                if let custom = themeStore.activeTheme {
+                    ThemeCanvas(theme: custom, audio: audio, artwork: AnyView(deviceFace))
+                } else {
+                    playerPage
+                }
             case .machine: timeMachine
             }
         }
@@ -580,6 +648,8 @@ struct ContentView: View {
                 }
             }
             .buttonStyle(.plain)
+            Button("Era appearance", systemImage: "paintpalette") { showingEraSettings = true }
+                .buttonStyle(.bordered)
         }
     }
 
@@ -630,7 +700,7 @@ struct ContentView: View {
         }
     }
 
-    private var customizationSheet: some View {
+    private var eraSettings: some View {
         NavigationStack {
             List {
                 Section("Appearance") {
@@ -664,11 +734,11 @@ struct ContentView: View {
                 }
             }
             .environment(\.editMode, .constant(.active))
-            .navigationTitle("Customize")
+            .navigationTitle("Era Appearance")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { customization = false }
+                    Button("Done") { showingEraSettings = false }
                 }
             }
         }
