@@ -196,6 +196,12 @@ private struct TransitionEditor: View {
                         }
                         if settings.curve != .cut {
                             secondsSlider("Overlap", value: $settings.duration, range: 0.5...20)
+                            Picker("Effect", selection: Binding(
+                                get: { settings.effect ?? .none },
+                                set: { settings.effect = $0 }
+                            )) {
+                                ForEach(MixEffect.allCases) { effect in Text(effect.rawValue).tag(effect) }
+                            }
                         }
                         secondsSlider("Skip end of first song", value: $settings.tail, range: 0...30)
                         secondsSlider("Start second song at", value: $settings.cue, range: 0...30)
@@ -299,8 +305,14 @@ private struct TransitionEditor: View {
                 }
                 .frame(height: 40)
                 .accessibilityHidden(true)
-                if let bpm = analysis.bpm {
-                    Text("Estimated \(Int(bpm)) BPM").font(.caption).foregroundStyle(.secondary)
+                let estimates = [
+                    analysis.bpm.map { "\(Int($0)) BPM" },
+                    analysis.key
+                ].compactMap { $0 }
+                if !estimates.isEmpty {
+                    Text("Estimated " + estimates.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             } else {
                 Text("Waveform unavailable").font(.caption).foregroundStyle(.secondary)

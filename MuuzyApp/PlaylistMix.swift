@@ -20,6 +20,25 @@ enum MixCurve: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum MixEffect: String, Codable, CaseIterable, Identifiable {
+    case none = "None"
+    case bassSwap = "Bass swap"
+    case filterRise = "Filter rise"
+
+    var id: Self { self }
+
+    func filters(at progress: Double) -> (outgoing: Float?, incoming: Float?) {
+        let p = Float(min(max(progress, 0), 1))
+        switch self {
+        case .none: return (nil, nil)
+        case .bassSwap:
+            return (25 + 180 * min(p * 2, 1), 25 + 180 * min((1 - p) * 2, 1))
+        case .filterRise:
+            return (25 + 1_000 * p * p, 25 + 800 * (1 - p) * (1 - p))
+        }
+    }
+}
+
 struct MixTransition: Codable, Equatable {
     var automatic = true
     var duration = 6.0
@@ -29,6 +48,7 @@ struct MixTransition: Codable, Equatable {
     var matchTempo = false
     var outgoingBPM = 120.0
     var incomingBPM = 120.0
+    var effect: MixEffect? = nil
 
     var overlap: Double {
         automatic ? Self.defaultOverlap : (curve == .cut ? 0 : duration)

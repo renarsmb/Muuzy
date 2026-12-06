@@ -23,7 +23,7 @@ Open `Muuzy.xcodeproj` in Xcode 16 or later. Select the **Muuzy** scheme and an 
 Open **Library → Playlist Mix**, create a playlist, and add songs from your local library. Use **Edit** to reorder the tracks. Each track pair has its own transition settings.
 
 - **Auto Crossfade** makes an equal-power blend of up to six seconds. Short clips use a shorter blend.
-- Turn Auto Crossfade off to choose an equal-power or linear blend, a dip, or a cut. Adjust how much of the first song to skip and where the second song enters.
+- Turn Auto Crossfade off to choose an equal-power or linear blend, a dip, or a cut. Choose a bass swap or filter rise for an overlap. Adjust how much of the first song to skip and where the second song enters.
 - Check the cue markers on the waveforms. Enable **Match Tempo** and enter BPMs manually or use the estimates when available.
 - Use **Preview Transition** to hear the handoff before playing the full mix.
 

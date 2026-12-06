@@ -12,7 +12,7 @@ struct LocalSong: Identifiable {
 }
 
 @MainActor
-final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
+final class AudioLibrary: ObservableObject {
     @Published private(set) var songs: [LocalSong] = []
     @Published private(set) var selected: LocalSong?
     @Published private(set) var isPlaying = false
@@ -31,13 +31,15 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private struct Fade {
-        let incoming: AVAudioPlayer
+        let incoming: MixDeck
         let beganAt: Double
         let duration: Double
         let curve: MixCurve
+        let effect: MixEffect
     }
 
-    private var player: AVAudioPlayer?
+    private let engine = AVAudioEngine()
+    private var player: MixDeck?
     private var queue: [QueueItem] = []
     private var fade: Fade?
     private var mixTicker: AnyCancellable?
@@ -45,8 +47,7 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var isPreview = false
     private var previewStop: Double?
 
-    override init() {
-        super.init()
+    init() {
         reload()
         if let first = songs.first {
             load(first)
@@ -136,16 +137,14 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func makePlayer(for song: LocalSong) throws -> AVAudioPlayer {
-        let newPlayer = try AVAudioPlayer(contentsOf: song.url)
-        newPlayer.enableRate = true
-        newPlayer.delegate = self
-        newPlayer.prepareToPlay()
-        return newPlayer
+    private func makePlayer(for song: LocalSong) throws -> MixDeck {
+        let deck = try MixDeck(url: song.url, engine: engine)
+        deck.onFinish = { [weak self] deck in self?.playerDidFinish(deck) }
+        return deck
     }
 
-    private func replacePlayer(_ newPlayer: AVAudioPlayer, song: LocalSong) {
-        player?.stop()
+    private func replacePlayer(_ newPlayer: MixDeck, song: LocalSong) {
+        player?.disconnect()
         player = newPlayer
         selected = song
         duration = newPlayer.duration
@@ -217,10 +216,11 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func cancelFade() {
-        fade?.incoming.stop()
+        fade?.incoming.disconnect()
         fade = nil
         mixingInto = nil
         player?.volume = 1
+        player?.applyHighPass(nil)
     }
 
     private func start() {
@@ -229,6 +229,7 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback)
             try session.setActive(true)
+            if !engine.isRunning { try engine.start() }
             if time >= duration { seek(to: 0) }
             isPlaying = player.play()
             if isPlaying {
@@ -279,7 +280,7 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
         isPlaying = player.isPlaying
     }
 
-    private func transitionStart(for outgoing: AVAudioPlayer, settings: MixTransition) -> Double {
+    private func transitionStart(for outgoing: MixDeck, settings: MixTransition) -> Double {
         // Leave time for very short tracks, even when the requested transition exceeds their length.
         let rate = Double(outgoing.rate)
         let tail = min(settings.trimmedTail, max(outgoing.duration - 0.25, 0))
@@ -304,6 +305,9 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 let volumes = fade.curve.volumes(at: progress)
                 player.volume = volumes.outgoing
                 fade.incoming.volume = volumes.incoming
+                let filters = fade.effect.filters(at: progress)
+                player.applyHighPass(filters.outgoing)
+                fade.incoming.applyHighPass(filters.incoming)
             }
             return
         }
@@ -315,7 +319,7 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func beginTransition(after index: Int, from outgoing: AVAudioPlayer) {
+    private func beginTransition(after index: Int, from outgoing: MixDeck) {
         let settings = queue[index].transition
         let song = queue[index + 1].song
         do {
@@ -332,13 +336,18 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 return
             }
             incoming.volume = 0
+            let effect = settings.automatic ? MixEffect.none : (settings.effect ?? .none)
+            let initialFilters = effect.filters(at: 0)
+            outgoing.applyHighPass(initialFilters.outgoing)
+            incoming.applyHighPass(initialFilters.incoming)
             guard incoming.play() else {
+                incoming.disconnect()
                 clearMix()
                 error = "Couldn’t start the next song in this mix."
                 return
             }
             fade = Fade(incoming: incoming, beganAt: outgoing.currentTime,
-                        duration: overlap * Double(outgoing.rate), curve: settings.envelope)
+                        duration: overlap * Double(outgoing.rate), curve: settings.envelope, effect: effect)
             mixingInto = song.title
         } catch {
             clearMix()
@@ -351,8 +360,9 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
         promote(fade.incoming, to: index + 1)
     }
 
-    private func promote(_ incoming: AVAudioPlayer, to index: Int) {
+    private func promote(_ incoming: MixDeck, to index: Int) {
         incoming.volume = 1
+        incoming.applyHighPass(nil)
         replacePlayer(incoming, song: queue[index].song)
         queuePosition = index
         mixingInto = nil
@@ -361,23 +371,18 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        let finishedPlayer = ObjectIdentifier(player)
-        Task { @MainActor in
-            guard let current = self.player,
-                  ObjectIdentifier(current) == finishedPlayer,
-                  !current.isPlaying else { return }
-            if flag, let index = self.queuePosition, self.queue.indices.contains(index + 1) {
-                if let fade = self.fade {
-                    self.finishFade(after: index, fade: fade)
-                } else {
-                    self.beginTransition(after: index, from: current)
-                }
-                return
+    private func playerDidFinish(_ finished: MixDeck) {
+        guard player === finished else { return }
+        if let index = queuePosition, queue.indices.contains(index + 1) {
+            if let fade {
+                finishFade(after: index, fade: fade)
+            } else {
+                beginTransition(after: index, from: finished)
             }
-            self.cancelFade()
-            self.isPlaying = false
-            self.time = flag ? self.duration : current.currentTime
+            return
         }
+        cancelFade()
+        isPlaying = false
+        time = duration
     }
 }
