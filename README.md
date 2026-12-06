@@ -1,1 +1,37 @@
 # Muuzy
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./Muuzy-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./Muuzy-light.png">
+  <img alt="Muuzy logo" src="./Muuzy-light.png" width="240">
+</picture>
+
+Muuzy is an iPhone music player with customizable controls and themes. Time Machine takes you through music from the 1970s onward and gives the player a look inspired by each decade.
+
+## Run on iPhone
+
+Open `Muuzy.xcodeproj` in Xcode 16 or later. Select the **Muuzy** scheme and an iPhone simulator running iOS 17 or later, then choose **Run**. To run on a physical iPhone, select your development team under **Signing & Capabilities**.
+
+- In **Home → Now Playing**, press play to hear the bundled original demo track, *Midnight Loop*.
+- In **Library**, use **Import Audio** to add tracks from Files. Muuzy keeps a local copy.
+- In **Search**, look up songs or artists in your local library and Time Machine picks, and open a Spotify search.
+- In **Profile and Settings → Customize Player**, pick a theme or accent and drag to reorder the playback controls.
+- In **Home → Time Machine**, choose a decade or year. Tap a curated pick to look it up in Spotify.
+
+## Playback without a subscription
+
+The demo and files you import play inside Muuzy without signing in. Spotify links open the Spotify app or website. Playback there follows your Spotify account's plan.
+
+## Build from Windows
+
+Once the project and workflow are on GitHub, open **Actions → iOS Build** to see the result of the latest build. The workflow runs on a GitHub-hosted Mac for pull requests and pushes to `main`. You can also run it manually from the Actions tab after the workflow is on the default branch.
+
+This check compiles Muuzy for the iPhone Simulator. To install on a physical iPhone from Windows, a hosted Mac build can produce a signed release for TestFlight using an Apple Developer Program membership.
+
+## Sideload from Windows
+
+1. On GitHub, open an **iOS Build** run from a pull request in this repository. When the workflow is on the default branch, you can also choose **Run workflow** and leave **Build an unsigned IPA for a physical iPhone** enabled.
+2. Open the completed run and download **Muuzy-unsigned-IPA** under **Artifacts**. Extract `Muuzy-unsigned.ipa` from the downloaded ZIP.
+3. On Windows, use AltStore Classic to sign and install the IPA with your Apple Account. Follow the [AltStore Windows setup guide](https://faq.altstore.io/altstore-classic/how-to-install-altstore-classic/windows) and enable Developer Mode if your iPhone prompts for it. Muuzy requires iOS 17 or later.
+
+A free Apple Account can sign the app for personal testing. Refresh the app through AltStore every seven days to keep that signing active.
