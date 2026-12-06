@@ -12,6 +12,9 @@
         A00000000000000000000004 /* Era.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000004; };
         A00000000000000000000005 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000005; };
         A00000000000000000000006 /* Midnight Loop.m4a in Resources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000006; };
+        A00000000000000000000007 /* PlaylistMix.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000008; };
+        A00000000000000000000008 /* MixAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000009; };
+        A00000000000000000000009 /* PlaylistMixView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000A; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -22,6 +25,9 @@
         B00000000000000000000005 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
         B00000000000000000000006 /* Midnight Loop.m4a */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Midnight Loop.m4a"; sourceTree = "<group>"; };
         B00000000000000000000007 /* Muuzy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Muuzy.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        B00000000000000000000008 /* PlaylistMix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistMix.swift; sourceTree = "<group>"; };
+        B00000000000000000000009 /* MixAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixAnalysis.swift; sourceTree = "<group>"; };
+        B0000000000000000000000A /* PlaylistMixView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistMixView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -39,6 +45,9 @@
                 B00000000000000000000004,
                 B00000000000000000000005,
                 B00000000000000000000006,
+                B0000000000000000000000A,
+                B00000000000000000000009,
+                B00000000000000000000008,
             );
             path = MuuzyApp;
             sourceTree = "<group>";
@@ -86,7 +95,7 @@
         E00000000000000000000001 /* Sources */ = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000004);
+            files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A00000000000000000000004);
             runOnlyForDeploymentPostprocessing = 0;
         };
 /* End PBXSourcesBuildPhase section */
@@ -138,6 +147,7 @@
                 CODE_SIGN_STYLE = Automatic;
                 CURRENT_PROJECT_VERSION = 1;
                 GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_FILE = MuuzyApp/Info.plist;
                 INFOPLIST_KEY_CFBundleDisplayName = Muuzy;
                 INFOPLIST_KEY_UILaunchScreen_Generation = YES;
                 MARKETING_VERSION = 0.1.0;
@@ -155,6 +165,7 @@
                 CODE_SIGN_STYLE = Automatic;
                 CURRENT_PROJECT_VERSION = 1;
                 GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_FILE = MuuzyApp/Info.plist;
                 INFOPLIST_KEY_CFBundleDisplayName = Muuzy;
                 INFOPLIST_KEY_UILaunchScreen_Generation = YES;
                 MARKETING_VERSION = 0.1.0;

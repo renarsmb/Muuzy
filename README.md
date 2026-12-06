@@ -18,6 +18,15 @@ Open `Muuzy.xcodeproj` in Xcode 16 or later. Select the **Muuzy** scheme and an 
 - In **Profile and Settings → Customize Player**, pick a theme or accent and drag to reorder the playback controls.
 - In **Home → Time Machine**, choose a decade or year. Tap a curated pick to look it up in Spotify.
 
+## Mix a playlist
+
+Open **Library → Playlist Mix**, create a playlist, and add songs from your local library. Use **Edit** to reorder the tracks. Each track pair has its own transition settings.
+
+- **Auto Crossfade** makes an equal-power blend of up to six seconds. Short clips use a shorter blend.
+- Turn Auto Crossfade off to choose an equal-power or linear blend, a dip, or a cut. Adjust how much of the first song to skip and where the second song enters.
+- Check the cue markers on the waveforms. Enable **Match Tempo** and enter BPMs manually or use the estimates when available.
+- Use **Preview Transition** to hear the handoff before playing the full mix.
+
 ## Playback without a subscription
 
 The demo and files you import play inside Muuzy without signing in. Spotify links open the Spotify app or website. Playback there follows your Spotify account's plan.

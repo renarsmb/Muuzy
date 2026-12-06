@@ -6,7 +6,9 @@ struct LocalSong: Identifiable {
     let url: URL
     let title: String
     let artist: String
+    var isDemo = false
     var id: URL { url }
+    var libraryKey: String { isDemo ? "demo:midnight-loop" : "file:" + url.lastPathComponent }
 }
 
 @MainActor
@@ -18,7 +20,30 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var duration: TimeInterval = 0
     @Published var error: String?
 
+    @Published private(set) var mixName: String?
+    @Published private(set) var mixingInto: String?
+    @Published private(set) var queuePosition: Int?
+    @Published private(set) var queueCount = 0
+
+    private struct QueueItem {
+        let song: LocalSong
+        let transition: MixTransition
+    }
+
+    private struct Fade {
+        let incoming: AVAudioPlayer
+        let beganAt: Double
+        let duration: Double
+        let curve: MixCurve
+    }
+
     private var player: AVAudioPlayer?
+    private var queue: [QueueItem] = []
+    private var fade: Fade?
+    private var mixTicker: AnyCancellable?
+    private var activeMixID: UUID?
+    private var isPreview = false
+    private var previewStop: Double?
 
     override init() {
         super.init()
@@ -50,7 +75,7 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 LocalSong(url: $0, title: $0.deletingPathExtension().lastPathComponent, artist: "Imported audio")
             }
             if let demo = Bundle.main.url(forResource: "Midnight Loop", withExtension: "m4a") {
-                songs.insert(LocalSong(url: demo, title: "Midnight Loop", artist: "Muuzy · Demo track"), at: 0)
+                songs.insert(LocalSong(url: demo, title: "Midnight Loop", artist: "Muuzy · Demo track", isDemo: true), at: 0)
             }
         } catch {
             self.error = error.localizedDescription
@@ -99,25 +124,103 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func load(_ song: LocalSong) {
+    @discardableResult
+    private func load(_ song: LocalSong) -> Bool {
         do {
-            let nextPlayer = try AVAudioPlayer(contentsOf: song.url)
-            nextPlayer.delegate = self
-            nextPlayer.prepareToPlay()
-            player?.stop()
-            player = nextPlayer
-            selected = song
-            duration = nextPlayer.duration
-            time = 0
-            isPlaying = false
+            let nextPlayer = try makePlayer(for: song)
+            replacePlayer(nextPlayer, song: song)
+            return true
         } catch {
             self.error = error.localizedDescription
+            return false
         }
     }
 
+    private func makePlayer(for song: LocalSong) throws -> AVAudioPlayer {
+        let newPlayer = try AVAudioPlayer(contentsOf: song.url)
+        newPlayer.enableRate = true
+        newPlayer.delegate = self
+        newPlayer.prepareToPlay()
+        return newPlayer
+    }
+
+    private func replacePlayer(_ newPlayer: AVAudioPlayer, song: LocalSong) {
+        player?.stop()
+        player = newPlayer
+        selected = song
+        duration = newPlayer.duration
+        time = newPlayer.currentTime
+        isPlaying = newPlayer.isPlaying
+    }
+
     func play(_ song: LocalSong) {
-        if selected?.id != song.id { load(song) }
-        if selected?.id == song.id { start() }
+        if queuePosition != nil || selected?.id != song.id {
+            guard load(song) else { return }
+        }
+        clearMix()
+        start()
+    }
+
+    func playMix(_ playlist: PlaylistMix, startingAt entry: UUID? = nil, preview: Bool = false) {
+        let available = playlist.entries.compactMap { item in
+            songs.first { $0.libraryKey == item.songKey }.map { (item, $0) }
+        }
+        guard !available.isEmpty else { return }
+        let position = entry.flatMap { id in available.firstIndex { $0.0.id == id } } ?? 0
+        let items: [QueueItem] = available.enumerated().map { index, item in
+            let settings: MixTransition
+            if index + 1 < available.count {
+                let pair = PlaylistMix.Pair(outgoing: item.0.id, incoming: available[index + 1].0.id)
+                settings = playlist.transitions[pair] ?? MixTransition()
+            } else {
+                settings = MixTransition()
+            }
+            return QueueItem(song: item.1, transition: settings)
+        }
+        guard load(items[position].song) else { return }
+        clearMix()
+        queue = items
+        queueCount = items.count
+        queuePosition = position
+        mixName = playlist.name
+        activeMixID = playlist.id
+        isPreview = preview
+        if preview, let player {
+            seek(to: max(transitionStart(for: player, settings: items[position].transition) - 3, 0))
+        }
+        mixTicker = Timer.publish(every: 1.0 / 30, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in self?.updateMix() }
+        start()
+    }
+
+    func isPlayingMix(_ id: UUID) -> Bool { activeMixID == id }
+
+    func endPreview(_ id: UUID) {
+        guard isPreview, activeMixID == id else { return }
+        player?.pause()
+        clearMix()
+        refresh()
+    }
+
+    private func clearMix() {
+        cancelFade()
+        mixTicker?.cancel()
+        mixTicker = nil
+        mixName = nil
+        activeMixID = nil
+        queuePosition = nil
+        queueCount = 0
+        queue = []
+        isPreview = false
+        previewStop = nil
+    }
+
+    private func cancelFade() {
+        fade?.incoming.stop()
+        fade = nil
+        mixingInto = nil
+        player?.volume = 1
     }
 
     private func start() {
@@ -128,7 +231,11 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
             try session.setActive(true)
             if time >= duration { seek(to: 0) }
             isPlaying = player.play()
-            if !isPlaying { error = "This audio file couldn’t start." }
+            if isPlaying {
+                if let fade, !fade.incoming.play() { cancelFade() }
+            } else {
+                error = "This audio file couldn’t start."
+            }
         } catch {
             self.error = error.localizedDescription
         }
@@ -137,6 +244,7 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func togglePlayback() {
         if player?.isPlaying == true {
             player?.pause()
+            fade?.incoming.pause()
             refresh()
         } else {
             start()
@@ -145,11 +253,22 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func seek(to position: TimeInterval) {
         guard let player else { return }
+        cancelFade()
         player.currentTime = min(max(position, 0), duration)
         time = player.currentTime
     }
 
     func step(by offset: Int) {
+        if let position = queuePosition {
+            let next = position + offset
+            if queue.indices.contains(next), load(queue[next].song) {
+                cancelFade()
+                queuePosition = next
+                previewStop = nil
+                start()
+            }
+            return
+        }
         guard let index = songs.firstIndex(where: { $0.id == selected?.id }) else { return }
         play(songs[(index + offset + songs.count) % songs.count])
     }
@@ -160,12 +279,103 @@ final class AudioLibrary: NSObject, ObservableObject, AVAudioPlayerDelegate {
         isPlaying = player.isPlaying
     }
 
+    private func transitionStart(for outgoing: AVAudioPlayer, settings: MixTransition) -> Double {
+        // Leave time for very short tracks, even when the requested transition exceeds their length.
+        let rate = Double(outgoing.rate)
+        let tail = min(settings.trimmedTail, max(outgoing.duration - 0.25, 0))
+        let available = outgoing.duration - tail
+        let overlap = min(settings.overlap * rate, available * 0.7)
+        return available - overlap
+    }
+
+    private func updateMix() {
+        guard let player, player.isPlaying, let index = queuePosition else { return }
+        if let stop = previewStop, player.currentTime >= stop {
+            previewStop = nil
+            player.pause()
+            refresh()
+            return
+        }
+        if let fade {
+            let progress = (player.currentTime - fade.beganAt) / fade.duration
+            if progress >= 1 {
+                finishFade(after: index, fade: fade)
+            } else {
+                let volumes = fade.curve.volumes(at: progress)
+                player.volume = volumes.outgoing
+                fade.incoming.volume = volumes.incoming
+            }
+            return
+        }
+
+        guard queue.indices.contains(index + 1) else { return }
+        let settings = queue[index].transition
+        if player.currentTime >= transitionStart(for: player, settings: settings) {
+            beginTransition(after: index, from: player)
+        }
+    }
+
+    private func beginTransition(after index: Int, from outgoing: AVAudioPlayer) {
+        let settings = queue[index].transition
+        let song = queue[index + 1].song
+        do {
+            let incoming = try makePlayer(for: song)
+            incoming.rate = settings.tempoRate
+            incoming.currentTime = min(settings.cuePoint, max(incoming.duration - 0.25, 0))
+            let remaining = (outgoing.duration - settings.trimmedTail - outgoing.currentTime)
+                / Double(outgoing.rate)
+            let incomingTime = (incoming.duration - incoming.currentTime) / Double(incoming.rate)
+            let overlap = min(settings.overlap, remaining, incomingTime * 0.7)
+            if overlap < 0.08 || !outgoing.isPlaying {
+                promote(incoming, to: index + 1)
+                start()
+                return
+            }
+            incoming.volume = 0
+            guard incoming.play() else {
+                clearMix()
+                error = "Couldn’t start the next song in this mix."
+                return
+            }
+            fade = Fade(incoming: incoming, beganAt: outgoing.currentTime,
+                        duration: overlap * Double(outgoing.rate), curve: settings.envelope)
+            mixingInto = song.title
+        } catch {
+            clearMix()
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func finishFade(after index: Int, fade: Fade) {
+        self.fade = nil
+        promote(fade.incoming, to: index + 1)
+    }
+
+    private func promote(_ incoming: AVAudioPlayer, to index: Int) {
+        incoming.volume = 1
+        replacePlayer(incoming, song: queue[index].song)
+        queuePosition = index
+        mixingInto = nil
+        if isPreview {
+            previewStop = min(incoming.duration, incoming.currentTime + 4)
+        }
+    }
+
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         let finishedPlayer = ObjectIdentifier(player)
         Task { @MainActor in
             guard let current = self.player,
                   ObjectIdentifier(current) == finishedPlayer,
                   !current.isPlaying else { return }
+            if flag, let index = self.queuePosition, self.queue.indices.contains(index + 1) {
+                if let fade = self.fade {
+                    self.finishFade(after: index, fade: fade)
+                } else {
+                    self.beginTransition(after: index, from: current)
+                }
+                return
+            }
+            self.cancelFade()
             self.isPlaying = false
             self.time = flag ? self.duration : current.currentTime
         }

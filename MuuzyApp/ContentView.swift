@@ -53,6 +53,7 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title) private var wordmarkSize = 39.0
     @StateObject private var audio = AudioLibrary()
+    @StateObject private var mixStore = PlaylistMixStore()
     @AppStorage("muuzy.era") private var era: Era = .eighties
     @AppStorage("muuzy.year") private var storedYear = 0
     @AppStorage("muuzy.theme") private var themeOverride = 0
@@ -63,6 +64,7 @@ struct ContentView: View {
     @State private var searchQuery = ""
     @State private var customization = false
     @State private var importing = false
+    @State private var showingMixes = false
     @State private var seeking = false
     @State private var seekPosition: Double = 0
 
@@ -120,6 +122,13 @@ struct ContentView: View {
         .onReceive(timer) { _ in audio.refresh() }
         .onChange(of: audio.selected?.id) { _, _ in seeking = false }
         .sheet(isPresented: $customization) { customizationSheet }
+        .sheet(isPresented: $showingMixes) {
+            PlaylistMixView(store: mixStore, audio: audio) {
+                homeSection = .player
+                page = .home
+                showingMixes = false
+            }
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) {
             switch $0 {
             case .success(let urls): audio.importAudio(urls)
@@ -268,6 +277,12 @@ struct ContentView: View {
                     .accessibilityAddTraits(.isHeader)
                 Text(audio.selected?.artist ?? "Import audio from your library.")
                     .foregroundStyle(.secondary)
+                if let name = audio.mixName, let position = audio.queuePosition {
+                    Text(audio.mixingInto.map { "Mixing into \($0)" }
+                         ?? "\(name) · \(position + 1) of \(audio.queueCount)")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
                 Slider(value: Binding(
                     get: { seeking ? seekPosition : audio.time },
                     set: {
@@ -484,8 +499,14 @@ struct ContentView: View {
                 Text("Import an audio file from Files to start listening.")
                     .foregroundStyle(.secondary)
             }
+            Button {
+                showingMixes = true
+            } label: {
+                Label("Playlist Mix", systemImage: "music.note.list")
+                    .font(.headline)
+            }
+            .buttonStyle(.bordered)
             ForEach(audio.songs, content: localSongRow)
-
         }
     }
 
