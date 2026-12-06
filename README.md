@@ -6,7 +6,7 @@
   <img alt="Muuzy logo" src="./Muuzy-light.png" width="240">
 </picture>
 
-Muuzy is an iPhone music player with customizable controls and themes. Time Machine takes you through music from the 1970s onward and gives the player a look inspired by each decade.
+Muuzy is an iPhone music player with customizable controls and themes. Its interface uses native Liquid Glass on iOS 26 and translucent materials on earlier supported versions. Time Machine takes you through music from the 1970s onward and gives the player a look inspired by each decade.
 
 ## Run on iPhone
 

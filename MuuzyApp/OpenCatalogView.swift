@@ -29,7 +29,7 @@ struct OpenCatalogView: View {
             } else if failed {
                 Text("Couldn’t reach the music catalog.").foregroundStyle(.secondary)
                 Button("Try Again") { reload += 1 }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(PlayerGlassButtonStyle())
             } else if releases.isEmpty {
                 Text("No releases found. Try an artist, release title, or genre.")
                     .foregroundStyle(.secondary)
@@ -93,7 +93,7 @@ struct OpenCatalogView: View {
         }
         .padding(9)
         .contentShape(Rectangle())
-        .playerGlass(cornerRadius: 17)
+        .playerGlass(cornerRadius: 22, interactive: true)
     }
 }
 
@@ -184,6 +184,7 @@ private struct CatalogReleaseView: View {
                     }
                 }
             }
+            .glassListBackground()
             .navigationTitle("Release")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }

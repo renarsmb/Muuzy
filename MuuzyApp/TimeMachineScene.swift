@@ -82,10 +82,10 @@ struct TimeMachineScene: View {
             HStack(alignment: .center, spacing: 9) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 17, weight: .black))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color(red: 0.02, green: 0.40, blue: 0.54))
-                    .shadow(color: midnight, radius: 0, x: 3, y: 3)
+                    .foregroundStyle(foreground)
+                    .frame(width: 44, height: 44)
+                    .playerGlass(cornerRadius: 22, interactive: true,
+                                 tint: Color(red: 0.16, green: 0.64, blue: 0.88).opacity(0.30))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(String(track.year))

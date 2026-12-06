@@ -86,8 +86,9 @@ struct ContentView: View {
     private let lavender = Color(red: 0.81, green: 0.72, blue: 1)
     private let pink = Color(red: 1, green: 0.69, blue: 0.79)
     private var isDark: Bool { colorScheme == .dark }
-    private var surface: Color { isDark ? Color(red: 0.18, green: 0.15, blue: 0.24) : .white }
-    private var outline: Color { isDark ? Color.white.opacity(0.65) : ink }
+    private var activeGlassTint: Color {
+        accent.opacity(isDark ? 0.35 : 0.28)
+    }
     private var year: Int? { era.years.contains(storedYear) ? storedYear : nil }
     private var controls: [PlayerControl] {
         let saved = controlOrder.split(separator: ",").compactMap { PlayerControl(rawValue: String($0)) }
@@ -144,19 +145,7 @@ struct ContentView: View {
     }
 
     private var pageBackground: some View {
-        ZStack {
-            (isDark ? Color(red: 0.10, green: 0.08, blue: 0.15) : paper)
-            Canvas { context, size in
-                var dots = Path()
-                for x in stride(from: 8.0, to: size.width, by: 18) {
-                    for y in stride(from: 8.0, to: size.height, by: 18) {
-                        dots.addEllipse(in: CGRect(x: x, y: y, width: 1.4, height: 1.4))
-                    }
-                }
-                context.fill(dots, with: .color(outline.opacity(0.17)))
-            }
-        }
-        .accessibilityHidden(true)
+        PlayerGlassBackdrop(accent: accent)
     }
 
     private var header: some View {
@@ -170,15 +159,9 @@ struct ContentView: View {
                 customization = true
             } label: {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(ink)
+                    .font(.system(size: 18, weight: .semibold))
                     .frame(width: 46, height: 46)
-                    .background(pink, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16).strokeBorder(ink, lineWidth: 2)
-                            .allowsHitTesting(false)
-                    }
-                    .rotationEffect(.degrees(6))
+                    .playerGlass(cornerRadius: 23, interactive: true, tint: lavender.opacity(0.20))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Customize Player")
@@ -193,11 +176,19 @@ struct ContentView: View {
                 showingPlayer = true
             } label: {
                 HStack(spacing: 9) {
-                    Image(systemName: "music.note")
-                        .foregroundStyle(ink)
-                        .frame(width: 31, height: 31)
-                        .background(accent, in: RoundedRectangle(cornerRadius: 10))
-                        .accessibilityHidden(true)
+                    Group {
+                        if let track = audio.selected?.catalogTrack {
+                            CatalogArtwork(url: track.artworkURL)
+                        } else {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10).fill(accent.opacity(0.30))
+                                Image(systemName: "music.note").font(.footnote.weight(.semibold))
+                            }
+                        }
+                    }
+                    .frame(width: 34, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(audio.selected?.title ?? "Now Playing")
                             .font(.subheadline.weight(.bold))
@@ -228,9 +219,10 @@ struct ContentView: View {
             .accessibilityLabel(audio.isPlaying ? "Pause" : "Play")
             .disabled(audio.selected == nil)
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 4)
-        .playerGlass(cornerRadius: 23)
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 4)
+        .playerGlass(cornerRadius: 26, tint: lavender.opacity(0.13))
         .simultaneousGesture(
             DragGesture(minimumDistance: 16).onEnded { drag in
                 if Self.opensPlayer(for: drag.translation) { showingPlayer = true }
@@ -250,13 +242,12 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: item.symbol(selected: page == item))
                         .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(page == item ? ink : Color.primary)
-                        .frame(width: 52, height: 44)
-                        .background(page == item ? accent : .clear, in: RoundedRectangle(cornerRadius: 15))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 15)
-                                .strokeBorder(page == item ? ink : .clear, lineWidth: 2)
-                                .allowsHitTesting(false)
+                        .foregroundStyle(page == item ? Color.primary : Color.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 43)
+                        .background {
+                            if page == item {
+                                Capsule().fill(activeGlassTint)
+                            }
                         }
                         .frame(maxWidth: .infinity, minHeight: 55)
                         .contentShape(Rectangle())
@@ -266,16 +257,9 @@ struct ContentView: View {
                 .accessibilityAddTraits(page == item ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .background {
-            RoundedRectangle(cornerRadius: 24).fill(surface)
-                .shadow(color: ink.opacity(isDark ? 0.35 : 0.20), radius: 0, x: 0, y: 4)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 24).strokeBorder(outline, lineWidth: 2)
-                .allowsHitTesting(false)
-        }
+        .padding(.horizontal, 7)
+        .playerGlass(cornerRadius: 28)
+        .frame(maxWidth: 560)
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
     }
@@ -293,7 +277,7 @@ struct ContentView: View {
                     Label("Home", systemImage: "chevron.left")
                         .font(.subheadline.weight(.bold))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(PlayerGlassButtonStyle())
                 timeMachine
             } else {
                 Button {
@@ -308,13 +292,8 @@ struct ContentView: View {
                         Spacer()
                         Image(systemName: "chevron.right").accessibilityHidden(true)
                     }
-                    .foregroundStyle(ink)
-                    .padding(14)
-                    .background(lavender, in: RoundedRectangle(cornerRadius: 19))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 19).strokeBorder(ink, lineWidth: 2)
-                            .allowsHitTesting(false)
-                    }
+                    .padding(15)
+                    .playerGlass(cornerRadius: 23, interactive: true, tint: lavender.opacity(0.28))
                 }
                 .buttonStyle(.plain)
 
@@ -339,7 +318,7 @@ struct ContentView: View {
                     searchQuery = ""
                     page = .search
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(PlayerGlassButtonStyle())
             }
         }
     }
@@ -384,6 +363,7 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Customize Player")
             }
+            .pairedGlass()
             .padding(.horizontal, 22)
             .padding(.top, 16)
 
@@ -466,24 +446,17 @@ struct ContentView: View {
                             }
                         } label: {
                             Image(systemName: control.symbol(playing: audio.isPlaying))
-                                .font(.system(size: 23, weight: .black))
-                                .frame(maxWidth: .infinity, minHeight: 59)
-                                .foregroundStyle(ink)
-                                .background {
-                                    RoundedRectangle(cornerRadius: 20)
-                                        .fill(control == .playback ? accent : control == .previous ? lavender : pink)
-                                        .shadow(color: ink.opacity(0.6), radius: 0, x: 2, y: 4)
-                                }
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 20).strokeBorder(ink, lineWidth: 2)
-                                        .allowsHitTesting(false)
-                                }
+                                .font(.system(size: control == .playback ? 25 : 20, weight: .semibold))
+                                .frame(maxWidth: .infinity, minHeight: 60)
+                                .playerGlass(cornerRadius: 30, interactive: true,
+                                             tint: control == .playback ? activeGlassTint : nil)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(control.label(playing: audio.isPlaying))
                         .disabled(audio.selected == nil)
                     }
                 }
+                .pairedGlass(spacing: 8)
                 .padding(.top, 8)
             }
         }
@@ -511,11 +484,12 @@ struct ContentView: View {
                     .font(.system(.caption, design: .monospaced, weight: .bold))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(paper, in: Capsule())
-                    .rotationEffect(.degrees(5))
+                    .background(accent.opacity(0.19), in: Capsule())
             }
             ZStack {
-                RoundedRectangle(cornerRadius: 25).fill(ink)
+                RoundedRectangle(cornerRadius: 25)
+                    .fill(LinearGradient(colors: [ink, Color(red: 0.13, green: 0.20, blue: 0.37)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
                 if theme == .eighties {
                     cassetteWindow
                 } else {
@@ -541,16 +515,8 @@ struct ContentView: View {
             .frame(height: 154)
             .accessibilityHidden(true)
         }
-        .foregroundStyle(ink)
         .padding(15)
-        .background {
-            RoundedRectangle(cornerRadius: 30).fill(accent)
-                .shadow(color: isDark ? lavender.opacity(0.65) : ink, radius: 0, x: 4, y: 5)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 30).strokeBorder(ink, lineWidth: 2.5)
-                .allowsHitTesting(false)
-        }
+        .playerGlass(cornerRadius: 30, tint: activeGlassTint)
     }
 
     private var cassetteWindow: some View {
@@ -601,19 +567,17 @@ struct ContentView: View {
                         } label: {
                             Text(entry.decade)
                                 .font(.system(.subheadline, design: .rounded, weight: .bold))
-                                .foregroundStyle(ink)
-                                .padding(.horizontal, 11)
+                                .padding(.horizontal, 13)
                                 .frame(minHeight: 44)
-                                .background(era == entry ? entry.accent : paper, in: Capsule())
-                                .overlay {
-                                    Capsule().strokeBorder(ink, lineWidth: 1.5)
-                                        .allowsHitTesting(false)
-                                }
+                                .playerGlass(cornerRadius: 22, interactive: true,
+                                             tint: era == entry ? entry.accent.opacity(0.33) : nil)
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(era == entry ? .isSelected : [])
                     }
                 }
+                .pairedGlass(spacing: 7)
+                .padding(.vertical, 2)
             }
             Picker("Year", selection: Binding(
                 get: { year ?? 0 },
@@ -648,7 +612,7 @@ struct ContentView: View {
                 } label: {
                     Label("Import Audio", systemImage: "plus")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(PlayerGlassButtonStyle())
             }
             if audio.songs.isEmpty {
                 Text("Import an audio file from Files to start listening.")
@@ -660,7 +624,7 @@ struct ContentView: View {
                 Label("Playlist Mix", systemImage: "music.note.list")
                     .font(.headline)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(PlayerGlassButtonStyle())
             ForEach(audio.songs, content: localSongRow)
         }
     }
@@ -681,12 +645,8 @@ struct ContentView: View {
                 TextField("Artist, release, or genre", text: $searchQuery)
                     .submitLabel(.search)
             }
-            .padding(12)
-            .background(surface, in: RoundedRectangle(cornerRadius: 15))
-            .overlay {
-                RoundedRectangle(cornerRadius: 15).strokeBorder(outline, lineWidth: 1.5)
-                    .allowsHitTesting(false)
-            }
+            .padding(13)
+            .playerGlass(cornerRadius: 22)
 
             if !query.isEmpty && !localMatches.isEmpty {
                 Text("From your library").font(.headline).accessibilityAddTraits(.isHeader)
@@ -711,16 +671,12 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
-                .padding(14)
-                .background(surface, in: RoundedRectangle(cornerRadius: 17))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 17).strokeBorder(outline, lineWidth: 1.5)
-                        .allowsHitTesting(false)
-                }
+                .padding(15)
+                .playerGlass(cornerRadius: 22, interactive: true)
             }
             .buttonStyle(.plain)
             Button("Era appearance", systemImage: "paintpalette") { showingEraSettings = true }
-                .buttonStyle(.bordered)
+                .buttonStyle(PlayerGlassButtonStyle())
         }
     }
 
@@ -751,10 +707,9 @@ struct ContentView: View {
     private func songRow(_ title: String, detail: String, icon: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: "music.note")
-                .foregroundStyle(ink)
-                .frame(width: 44, height: 44)
-                .background(icon == "play.fill" ? pink : lavender, in: RoundedRectangle(cornerRadius: 13))
-                .rotationEffect(.degrees(-5))
+                .foregroundStyle(.primary)
+                .frame(width: 43, height: 43)
+                .background(lavender.opacity(0.27), in: RoundedRectangle(cornerRadius: 13))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
@@ -766,11 +721,7 @@ struct ContentView: View {
                 .accessibilityHidden(true)
         }
         .padding(11)
-        .background(surface, in: RoundedRectangle(cornerRadius: 17))
-        .overlay {
-            RoundedRectangle(cornerRadius: 17).strokeBorder(outline, lineWidth: 1.5)
-                .allowsHitTesting(false)
-        }
+        .playerGlass(cornerRadius: 22, interactive: true)
     }
 
     private var eraSettings: some View {
@@ -807,6 +758,7 @@ struct ContentView: View {
                 }
             }
             .environment(\.editMode, .constant(.active))
+            .glassListBackground()
             .navigationTitle("Era Appearance")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -24,6 +24,7 @@ struct PlaylistMixView: View {
                 }
                 .onDelete { store.playlists.remove(atOffsets: $0) }
             }
+            .glassListBackground()
             .navigationTitle("Playlist Mix")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -119,6 +120,7 @@ private struct PlaylistEditor: View {
                 }
             }
         }
+        .glassListBackground()
         .navigationTitle(playlist.name)
         .toolbar { EditButton() }
         .sheet(isPresented: $addSongs) {
@@ -136,6 +138,7 @@ private struct PlaylistEditor: View {
                         }
                     }
                 }
+                .glassListBackground()
                 .navigationTitle("Add Songs")
                 .toolbar { Button("Done") { addSongs = false } }
                 .overlay {
@@ -236,6 +239,7 @@ private struct TransitionEditor: View {
                     }
                 }
             }
+            .glassListBackground()
             .navigationTitle("Edit Transition")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }

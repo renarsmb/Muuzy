@@ -3,24 +3,6 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-extension View {
-    @ViewBuilder
-    func playerGlass(cornerRadius: CGFloat, interactive: Bool = false) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius)
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-        } else {
-            background(.regularMaterial, in: shape)
-                .overlay { shape.strokeBorder(.white.opacity(0.17), lineWidth: 1).allowsHitTesting(false) }
-        }
-        #else
-        background(.regularMaterial, in: shape)
-            .overlay { shape.strokeBorder(.white.opacity(0.17), lineWidth: 1).allowsHitTesting(false) }
-        #endif
-    }
-}
-
 struct ThemeEditor: View {
     @ObservedObject var store: PlayerThemeStore
     @ObservedObject var audio: AudioLibrary
@@ -123,7 +105,7 @@ struct ThemeEditor: View {
             }
             if !preview { assetTray }
         }
-        .background(Color(red: 0.095, green: 0.095, blue: 0.11).ignoresSafeArea())
+        .background { PlayerGlassBackdrop().ignoresSafeArea() }
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(changed)
         .sheet(isPresented: $inspector) {
@@ -181,15 +163,17 @@ struct ThemeEditor: View {
             Button(action: save) {
                 Text("Save")
                     .font(.headline)
-                    .foregroundStyle(.black)
+                    .foregroundStyle(.white)
                     .padding(.horizontal, 16)
                     .frame(minHeight: 40)
-                    .background(Color(red: 0.44, green: 0.94, blue: 0.54), in: Capsule())
+                    .playerGlass(cornerRadius: 20, interactive: true,
+                                 tint: Color(red: 0.20, green: 0.70, blue: 0.53).opacity(0.5))
             }
             .buttonStyle(.plain)
             .contextMenu { saveOptions }
             .accessibilityHint("Touch and hold for draft options")
         }
+        .pairedGlass(spacing: 5)
         .padding(.horizontal, 12)
         .padding(.top, 6)
     }
@@ -348,6 +332,7 @@ struct ThemeEditor: View {
                     }
                 }
             }
+            .glassListBackground()
             .navigationTitle("My Themes")
             .toolbar { Button("Done") { themes = false } }
         }
@@ -475,6 +460,7 @@ private struct ThemeInspector: View {
                     }
                 }
             }
+            .glassListBackground()
             .navigationTitle(index == nil ? "Canvas Settings" : "Element Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
