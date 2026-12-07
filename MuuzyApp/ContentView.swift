@@ -474,7 +474,9 @@ struct ContentView: View {
         .presentationDragIndicator(.visible)
         .presentationContentInteraction(.resizes)
         .fullScreenCover(isPresented: $editingFromPlayer) { themeEditor }
-        .sheet(isPresented: $showingQueue) { PlaybackQueueView(audio: audio) }
+        .sheet(isPresented: $showingQueue) {
+            PlaybackQueueView(audio: audio, tint: lavender)
+        }
         .task(id: lookup) {
             await playerLyrics.load(lookup, song: audio.selected, duration: audio.duration)
         }

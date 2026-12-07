@@ -52,7 +52,17 @@ struct PlaybackQueue {
     }
 
     mutating func add(_ song: LocalSong, at placement: QueuePlacement) {
-        let entry = Entry(song: song, placement: placement)
+        insert(Entry(song: song, placement: placement), at: placement)
+    }
+
+    mutating func move(_ id: Entry.ID, to placement: QueuePlacement) {
+        guard let position = upcoming.firstIndex(where: { $0.id == id }) else { return }
+        var entry = entries.remove(at: position)
+        entry.placement = placement
+        insert(entry, at: placement)
+    }
+
+    private mutating func insert(_ entry: Entry, at placement: QueuePlacement) {
         switch placement {
         case .next:
             entries.insert(entry, at: index.map { $0 + 1 } ?? 0)

@@ -328,6 +328,12 @@ final class AudioLibrary: ObservableObject {
         publishNowPlaying()
     }
 
+    func moveQueued(_ id: PlaybackQueue.Entry.ID, to placement: QueuePlacement) {
+        cancelFade()
+        playbackQueue.move(id, to: placement)
+        publishNowPlaying()
+    }
+
     func removeFromQueue(_ id: PlaybackQueue.Entry.ID) {
         cancelFade()
         playbackQueue.remove(id)

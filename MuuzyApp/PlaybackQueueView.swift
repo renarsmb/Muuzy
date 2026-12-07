@@ -21,86 +21,245 @@ struct QueuePlacementMenu: View {
 }
 
 struct PlaybackQueueView: View {
+    private static let compactDetent = PresentationDetent.fraction(0.55)
+
     @ObservedObject var audio: AudioLibrary
+    let tint: Color
     @Environment(\.dismiss) private var dismiss
-    @State private var addingSongs = false
+    @Environment(\.colorScheme) private var colorScheme
+    @FocusState private var searchFocused: Bool
+    @State private var search = ""
+    @State private var detent = Self.compactDetent
+
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let song = audio.selected {
-                    Section("Now Playing") {
-                        songLabel(song)
-                    }
-                }
-                Section("Up Next") {
-                    if audio.upNext.isEmpty {
-                        Text("Add songs from your library or from a release in Search.")
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(audio.upNext) { entry in
-                        Button {
-                            audio.playQueued(entry.id)
-                        } label: {
-                            songLabel(entry.song)
-                        }
-                        .buttonStyle(.plain)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button("Remove", systemImage: "trash", role: .destructive) {
-                                audio.removeFromQueue(entry.id)
-                            }
-                        }
-                        .accessibilityAction(named: Text("Remove from queue")) {
-                            audio.removeFromQueue(entry.id)
-                        }
-                    }
-                }
-                Section {
-                    Picker("Repeat", selection: $audio.repeatMode) {
-                        ForEach(RepeatMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    Toggle("AutoMix", isOn: $audio.autoMix)
-                    Button("Stop Playback", systemImage: "stop.fill") { audio.stopPlayback() }
-                        .disabled(audio.selected == nil)
-                } footer: {
-                    Text("AutoMix crossfades between songs stored on this iPhone.")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Queue")
+                    .font(.system(.title2, design: .rounded, weight: .heavy))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                queueOptions
+            }
+            .padding(.leading, 6)
+
+            if let song = audio.selected {
+                currentSong(song)
+            }
+
+            ScrollView {
+                queueContent
+                    .padding(.top, 4)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+
+            searchBar
+        }
+        .frame(maxWidth: 560, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .presentationDetents([Self.compactDetent, .large], selection: $detent)
+        .presentationDragIndicator(.visible)
+        .presentationContentInteraction(.scrolls)
+        .onChange(of: searchFocused) { _, focused in
+            if focused { detent = .large }
+        }
+        .accessibilityAction(.escape) { dismiss() }
+    }
+
+    private var queueOptions: some View {
+        Menu {
+            Picker("Repeat", selection: $audio.repeatMode) {
+                ForEach(RepeatMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
                 }
             }
-            .glassListBackground()
-            .navigationTitle("Queue")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Add Songs", systemImage: "plus") { addingSongs = true }
-                        .disabled(audio.songs.isEmpty)
-                }
+            Toggle("AutoMix", isOn: $audio.autoMix)
+            Button("Stop Playback", systemImage: "stop.fill") { audio.stopPlayback() }
+                .disabled(audio.selected == nil)
+            Divider()
+            Button("Close Queue", systemImage: "chevron.down") { dismiss() }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.headline.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Queue settings")
+    }
+
+    private func currentSong(_ song: LocalSong) -> some View {
+        Button {
+            audio.togglePlayback()
+        } label: {
+            HStack(spacing: 8) {
+                songLabel(song)
+                Image(systemName: audio.isPlaying ? "waveform" : "play.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(colorScheme == .dark ? tint : .purple)
+                    .frame(width: 44, height: 44)
+                    .accessibilityHidden(true)
             }
-            .navigationDestination(isPresented: $addingSongs) {
-                List(audio.songs) { song in
-                    HStack {
-                        songLabel(song)
-                        Spacer(minLength: 0)
-                        QueuePlacementMenu(title: song.title) { audio.enqueue(song, at: $0) }
-                    }
+            .padding(8)
+            .background(.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(audio.isPlaying ? "Pause current song" : "Play current song")
+    }
+
+    private var queueContent: some View {
+        let upcoming = audio.upNext.filter { matches($0.song) }
+        let library = query.isEmpty ? [] : audio.songs.filter(matches)
+        return LazyVStack(alignment: .leading, spacing: 7) {
+            sectionTitle("Next in queue")
+            if upcoming.isEmpty {
+                Text(query.isEmpty ? "Search below to add songs from your library." : "No matching songs in the queue.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+            }
+            ForEach(upcoming) { entry in
+                upcomingRow(entry)
+            }
+
+            if !query.isEmpty {
+                sectionTitle("Add from Library")
+                    .padding(.top, 10)
+                if library.isEmpty {
+                    Text("No matching songs in your library.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
                 }
-                .glassListBackground()
-                .navigationTitle("Add Songs")
-                .navigationBarTitleDisplayMode(.inline)
+                ForEach(library) { song in
+                    HStack(spacing: 8) {
+                        songLabel(song)
+                        QueuePlacementMenu(title: song.title) { placement in
+                            audio.enqueue(song, at: placement)
+                            search = ""
+                            searchFocused = false
+                        }
+                    }
+                    .padding(.leading, 8)
+                }
             }
         }
     }
 
-    private func songLabel(_ song: LocalSong) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(song.title).font(.headline).lineLimit(1)
-            Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func upcomingRow(_ entry: PlaybackQueue.Entry) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                audio.playQueued(entry.id)
+            } label: {
+                songLabel(entry.song)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Play this song now")
+
+            Menu {
+                Button("Move to Next", systemImage: QueuePlacement.next.symbol) {
+                    audio.moveQueued(entry.id, to: .next)
+                }
+                Button("Move to End", systemImage: QueuePlacement.end.symbol) {
+                    audio.moveQueued(entry.id, to: .end)
+                }
+                Button("Remove", systemImage: "trash", role: .destructive) {
+                    audio.removeFromQueue(entry.id)
+                }
+            } label: {
+                Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                    .font(.footnote.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Queue options for \(entry.song.title)")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+        .padding(.leading, 8)
+    }
+
+    private func songLabel(_ song: LocalSong) -> some View {
+        HStack(spacing: 9) {
+            Group {
+                if let track = song.catalogTrack {
+                    CatalogArtwork(url: track.artworkURL)
+                } else {
+                    Image(systemName: "music.note")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.primary.opacity(0.12))
+                }
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(song.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(song.artist)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            TextField("Search songs", text: $search)
+                .font(.subheadline)
+                .focused($searchFocused)
+                .submitLabel(.search)
+                .onSubmit { searchFocused = false }
+
+            if search.isEmpty {
+                Button { searchFocused = true } label: {
+                    Image(systemName: "magnifyingglass")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Search songs")
+                .foregroundStyle(.secondary)
+            } else {
+                Button { search = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.leading, 15)
+        .padding(.trailing, 3)
+        .frame(minHeight: 48)
+        .playerGlass(cornerRadius: 24, interactive: true)
+    }
+
+    private func matches(_ song: LocalSong) -> Bool {
+        query.isEmpty || song.title.localizedStandardContains(query) || song.artist.localizedStandardContains(query)
     }
 }
