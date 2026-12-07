@@ -4,7 +4,6 @@ import io
 import queue
 import socket
 import subprocess
-import sys
 import threading
 import time
 import tkinter as tk
@@ -14,6 +13,7 @@ from tkinter import font, messagebox, ttk
 from urllib.request import HTTPRedirectHandler, build_opener
 
 from commit_status import CommitLog
+from engine import command as engine_command
 
 try:
     from PIL import Image, ImageOps, ImageTk
@@ -364,10 +364,7 @@ class Dashboard:
             self.state_dir.mkdir(exist_ok=True)
             with self.log_path.open("w", encoding="utf-8") as log:
                 self.process = subprocess.Popen(
-                    [sys.executable, "-c", "import webbrowser; webbrowser.open=lambda *a, **k: False;"
-                     "from spotdl.console import console_entry_point; console_entry_point()",
-                     "web", "--host", "127.0.0.1", "--port", str(upstream), "--keep-alive", "--format", "mp3",
-                     "--threads", "3"],
+                    engine_command(upstream, self.log_path),
                     stdout=log, stderr=subprocess.STDOUT,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )

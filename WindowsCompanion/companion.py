@@ -4,9 +4,11 @@ import hmac
 import http.client
 import ipaddress
 import json
+import multiprocessing
 import re
 import secrets
 import socket
+import sys
 import threading
 import time
 from collections import defaultdict, deque
@@ -402,4 +404,8 @@ def launch():
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
+    if sys.argv[1:2] == ["--spotdl-engine"]:
+        from engine import run
+        sys.exit(run(int(sys.argv[2]), sys.argv[3], sys.argv[4:]))
     launch()
