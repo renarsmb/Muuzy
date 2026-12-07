@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -235,6 +236,8 @@ class Dashboard:
         actions.pack(fill="x")
         self.start_button = self.button(actions, "Start Server", self.start_or_stop, bg="#3d4d77")
         self.start_button.pack(side="left", padx=(0, 8))
+        self.enter_code_button = self.button(actions, "Pair from iPhone", self.enter_phone_code, bg="#3d4d77")
+        self.enter_code_button.pack(side="left", padx=(0, 8))
         self.new_code_button = self.button(actions, "New Code", self.new_code, bg=CARD)
         self.new_code_button.pack(side="left", padx=(0, 8))
         self.unpair_button = self.button(actions, "Unpair", self.unpair, bg=CARD)
@@ -389,6 +392,19 @@ class Dashboard:
         self.start_button.configure(text="Start Server")
         self.network_choice.configure(state="readonly")
 
+    def enter_phone_code(self):
+        if self.server is None and not self.preview:
+            return
+
+        def approve(code):
+            if self.pairing.approve_phone(code):
+                self.connection_status.set("iPhone paired")
+                self.show("Commit")
+                return True
+            return False
+
+        PairingDialog(self.root, self.title_font, self.song_font, approve)
+
     def new_code(self):
         if self.server:
             self.pairing_code.set(self.pairing.rotate())
@@ -416,7 +432,6 @@ class Dashboard:
         except (OSError, http.client.HTTPException):
             ready = False
         if ready:
-            import time
             with self.pairing.lock:
                 paired = self.pairing.token_hash is not None
                 expired = time.monotonic() >= self.pairing.expires
@@ -434,7 +449,7 @@ class Dashboard:
         online = self.server_status.get() == "Online"
         self.connection_dot.configure(fg=GREEN if online else DIM)
         button_state = "normal" if self.server else "disabled"
-        for button in (self.new_code_button, self.unpair_button):
+        for button in (self.enter_code_button, self.new_code_button, self.unpair_button):
             button.configure(state=button_state, disabledforeground=DIM)
         rows = self.transfers.snapshot()
         images_changed = self.covers.receive()
@@ -455,6 +470,114 @@ class Dashboard:
         self.covers.close()
         self.root.destroy()
 
+
+
+class PairingDialog:
+    def __init__(self, parent, title_font, button_font, approve):
+        self.approve = approve
+        self.window = tk.Toplevel(parent)
+        self.window.title("Pairing code")
+        self.window.transient(parent)
+        self.window.resizable(False, False)
+        self.window.configure(bg=BACKGROUND)
+        self.window.protocol("WM_DELETE_WINDOW", self.window.destroy)
+        self.window.bind("<Escape>", lambda _: self.window.destroy())
+        self.window.bind("<Return>", lambda _: self.submit())
+        panel = tk.Frame(self.window, bg=BACKGROUND, highlightthickness=1,
+                         highlightbackground=BORDER, padx=26, pady=20)
+        panel.pack(fill="both", expand=True)
+        tk.Label(panel, text="Pairing code", bg=BACKGROUND, fg=TEXT, font=title_font).pack(pady=(4, 8))
+        tk.Label(panel, text="Enter the code shown on your iPhone.", bg=BACKGROUND, fg=MUTED,
+                 font=button_font).pack(pady=(0, 24))
+        cells = tk.Frame(panel, bg=BACKGROUND)
+        cells.pack()
+        self.digits = []
+        self.fields = []
+        self.updating = False
+        for index in range(6):
+            value = tk.StringVar()
+            field = tk.Entry(cells, textvariable=value, width=2, justify="center",
+                             bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", bd=0,
+                             highlightthickness=2, highlightbackground=PANEL,
+                             highlightcolor="#6485fa", font=("Segoe UI", 26, "bold"))
+            field.pack(side="left", padx=4, ipady=11)
+            field.bind("<BackSpace>", lambda event, position=index: self.back(position, event))
+            field.bind("<<Paste>>", lambda _, position=index: self.paste(position))
+            field.bind("<FocusIn>", lambda _, widget=field: widget.selection_range(0, "end"))
+            value.trace_add("write", lambda *_args, position=index: self.on_digit(position))
+            self.digits.append(value)
+            self.fields.append(field)
+        self.message = tk.StringVar()
+        tk.Label(panel, textvariable=self.message, bg=BACKGROUND, fg=RED,
+                 font=button_font).pack(pady=(9, 4))
+        actions = tk.Frame(panel, bg=BACKGROUND)
+        actions.pack(fill="x")
+        self.pair_button = tk.Button(actions, text="Pair", command=self.submit, bg="#387bf2", fg="white",
+                                     activebackground="#5192ff", relief="flat", bd=0, padx=17, pady=8,
+                                     disabledforeground="#cfdfff", font=button_font, state="disabled")
+        self.pair_button.pack(side="right")
+        tk.Button(actions, text="Cancel", command=self.window.destroy, bg=PANEL, fg=TEXT,
+                  activebackground=CARD, relief="flat", bd=0, padx=17, pady=8,
+                  font=button_font).pack(side="right", padx=(0, 9))
+        self.window.update_idletasks()
+        x = parent.winfo_rootx() + max(0, (parent.winfo_width() - self.window.winfo_width()) // 2)
+        y = parent.winfo_rooty() + max(0, (parent.winfo_height() - self.window.winfo_height()) // 2)
+        self.window.geometry(f"+{x}+{y}")
+        self.window.grab_set()
+        self.fields[0].focus_set()
+
+    def on_digit(self, index):
+        if self.updating:
+            return
+        raw = self.digits[index].get()
+        characters = "".join(character for character in raw if character in "0123456789")
+        if len(characters) > 1:
+            self.fill(index, characters)
+            return
+        if raw != characters:
+            self.updating = True
+            self.digits[index].set(characters)
+            self.updating = False
+        if characters and index < 5:
+            self.fields[index + 1].focus_set()
+        self.validate()
+
+    def fill(self, index, characters):
+        self.updating = True
+        for offset, character in enumerate(characters[:6 - index]):
+            self.digits[index + offset].set(character)
+        self.updating = False
+        self.fields[min(index + len(characters), 5)].focus_set()
+        self.validate()
+
+    def paste(self, index):
+        try:
+            code = "".join(character for character in self.window.clipboard_get()
+                           if character in "0123456789")
+        except tk.TclError:
+            return "break"
+        if code:
+            self.fill(0 if len(code) == 6 else index, code)
+        return "break"
+
+    def back(self, index, _event):
+        if index > 0 and not self.digits[index].get():
+            self.fields[index - 1].focus_set()
+            self.digits[index - 1].set("")
+            return "break"
+        return None
+
+    def validate(self):
+        self.message.set("")
+        self.pair_button.configure(state="normal" if all(value.get() for value in self.digits) else "disabled")
+
+    def submit(self):
+        code = "".join(digit.get() for digit in self.digits)
+        if len(code) == 6:
+            if self.approve(code):
+                self.window.destroy()
+            else:
+                self.message.set("Code expired or incorrect. Check your iPhone.")
 
 def launch_dashboard(server_type, pairing_type, addresses, port, state_dir, log_path):
     root = tk.Tk()

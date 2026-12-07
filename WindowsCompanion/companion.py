@@ -41,6 +41,8 @@ class Pairing:
         self.clients = set()
         self.files = defaultdict(dict)
         self.attempts = defaultdict(deque)
+        self.phone_attempts = defaultdict(deque)
+        self.phone_requests = {}
         self.rotate()
 
     def rotate(self):
@@ -54,6 +56,7 @@ class Pairing:
             self.token_hash = None
             self.clients.clear()
             self.files.clear()
+            self.phone_requests.clear()
         return self.rotate()
 
     def pair(self, ip, code):
@@ -68,12 +71,54 @@ class Pairing:
             if (not re.fullmatch(r"[0-9]{6}", code) or now >= self.expires
                     or not hmac.compare_digest(code, self.code)):
                 return 401, None
-            self.expires = 0
-            token = secrets.token_urlsafe(32)
-            self.token_hash = hashlib.sha256(token.encode()).digest()
-            self.clients.clear()
-            self.files.clear()
-            return 200, token
+            return 200, self._issue_token()
+
+    def _issue_token(self):
+        self.expires = 0
+        token = secrets.token_urlsafe(32)
+        self.token_hash = hashlib.sha256(token.encode()).digest()
+        self.clients.clear()
+        self.files.clear()
+        self.phone_requests.clear()
+        return token
+
+    def request_phone_code(self, ip):
+        with self.lock:
+            now = time.monotonic()
+            attempts = self.phone_attempts[ip]
+            while attempts and now - attempts[0] > 60:
+                attempts.popleft()
+            self.phone_requests = {key: request for key, request in self.phone_requests.items()
+                                   if request["until"] > now}
+            if len(attempts) >= 5 or len(self.phone_requests) >= 30:
+                return None
+            attempts.append(now)
+            used = {request["code"] for request in self.phone_requests.values()}
+            while True:
+                code = f"{secrets.randbelow(1_000_000):06}"
+                if code not in used:
+                    break
+            key = secrets.token_urlsafe(32)
+            self.phone_requests[key] = {"code": code, "until": now + 180, "ip": ip, "token": None}
+            return {"request_id": key, "code": code}
+
+    def approve_phone(self, code):
+        with self.lock:
+            now = time.monotonic()
+            for key, request in self.phone_requests.items():
+                if request["until"] > now and request["token"] is None and hmac.compare_digest(code, request["code"]):
+                    token = self._issue_token()
+                    request["token"] = token
+                    self.phone_requests[key] = request
+                    return True
+            return False
+
+    def phone_status(self, ip, key):
+        with self.lock:
+            request = self.phone_requests.get(key)
+            if request and request["ip"] == ip and time.monotonic() < request["until"]:
+                return request["token"], True
+            return None, False
 
     def authenticate(self, authorization):
         if not authorization.startswith("Bearer ") or len(authorization) > 160:
@@ -137,6 +182,20 @@ class CompanionHandler(BaseHTTPRequestHandler):
             self.pair()
             return
         pairing = self.server.pairing
+        if method == "POST" and url.path == "/pair/request":
+            request = pairing.request_phone_code(self.client_address[0])
+            if request:
+                self.reply(200, request)
+            else:
+                self.reply(429, {"error": "Too many pairing requests"})
+            return
+        if method == "GET" and url.path == "/pair/status":
+            token, pending = pairing.phone_status(self.client_address[0], params.get("request_id", [""])[0])
+            if pending:
+                self.reply(200, {"token": token})
+            else:
+                self.reply(404, {"error": "Pairing request expired"})
+            return
         credential = pairing.authenticate(self.headers.get("Authorization", ""))
         if credential is None:
             self.reply(401, {"error": "Pairing required"})

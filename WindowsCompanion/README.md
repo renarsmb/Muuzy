@@ -3,7 +3,7 @@
 1. Install [Python 3.12](https://www.python.org/downloads/windows/) for Windows.
 2. Extract this folder and open **Start Muuzy Companion.cmd**. First run installs spotDL and FFmpeg.
 3. Open **Pairing**, choose your Wi-Fi address, and click **Start Server**. If Windows asks, allow access on private networks.
-4. Connect your iPhone to the same network. In Muuzy open **Search → Offline Downloader V2**, enter the address and six-digit pairing code shown on the PC, and tap **Pair**.
+4. Connect your iPhone to the same network. In Muuzy open **Search → Offline Downloader V2**, enter the address and six-digit pairing code shown on the PC, and tap **Pair**. You can also choose **Show Code on This iPhone**, then open **Pair from iPhone** on Windows and enter that code.
 5. Search for a song or paste a Spotify track, album, or playlist link. Select tracks and tap **Download**. Keep the companion running until the transfers finish.
 
 The **Commit** page shows a card for every transfer. An installed card means Muuzy confirmed that it saved the song on your iPhone. When a file has left the PC and the phone has not confirmed the save yet, its card shows **Awaiting iPhone**. Sending progress is based on the bytes sent by the companion. Completed transfer history remains on the PC between launches.

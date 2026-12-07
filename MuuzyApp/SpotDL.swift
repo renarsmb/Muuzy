@@ -70,10 +70,45 @@ struct SpotDLConnection: Codable {
         request.httpBody = try JSONEncoder().encode(["code": code])
         let data = try await perform(request)
         let result = try JSONDecoder().decode(PairResponse.self, from: data)
+        try saveToken(result.token)
+    }
+
+    struct PhonePairing: Decodable {
+        let requestID: String
+        let code: String
+
+        private enum CodingKeys: String, CodingKey {
+            case requestID = "request_id"
+            case code
+        }
+    }
+
+    func requestPhoneCode() async throws -> PhonePairing {
+        let data = try await perform(request("pair/request", method: "POST", authenticated: false))
+        return try JSONDecoder().decode(PhonePairing.self, from: data)
+    }
+
+    func completePhonePairing(_ pairing: PhonePairing) async throws {
+        struct Status: Decodable { let token: String? }
+        let status = try request("pair/status", items: [.init(name: "request_id", value: pairing.requestID)],
+                                 authenticated: false)
+        for _ in 0..<90 {
+            try Task.checkCancellation()
+            let data = try await perform(status)
+            if let token = try JSONDecoder().decode(Status.self, from: data).token {
+                try saveToken(token)
+                return
+            }
+            try await Task.sleep(for: .seconds(2))
+        }
+        throw Failure("Pairing code expired. Request a new code.")
+    }
+
+    private func saveToken(_ token: String) throws {
         let query = keychainQuery
         SecItemDelete(query as CFDictionary)
         var item = query
-        item[kSecValueData as String] = Data(result.token.utf8)
+        item[kSecValueData as String] = Data(token.utf8)
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else {
             throw Failure("Couldn’t save the pairing on this iPhone.")
@@ -192,6 +227,7 @@ struct SpotDLView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("muuzy.spotdl.address") private var address = ""
     @State private var code = ""
+    @State private var phoneCode: String?
     @State private var paired = false
     @State private var query = ""
     @State private var results: [SpotDLSong] = []
@@ -213,11 +249,20 @@ struct SpotDLView: View {
                             connection?.unpair()
                             reset()
                         }
+                    } else if let phoneCode {
+                        Text(phoneCode).font(.system(.title, design: .monospaced, weight: .bold))
+                            .accessibilityLabel("Your pairing code is \(phoneCode)")
+                        Text("On the PC, choose Pair from iPhone and enter this code.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button("Cancel Pairing", role: .cancel) { reset() }
                     } else {
-                        SecureField("Pairing code", text: $code)
+                        SecureField("Pairing code from Windows", text: $code)
                             .keyboardType(.numberPad)
                         Button("Pair", systemImage: "link") { pair() }
                             .disabled(connection == nil || code.count != 6 || busy)
+                        Button("Show Code on This iPhone", systemImage: "iphone") { showPhoneCode() }
+                            .disabled(connection == nil || busy)
                     }
                 }
                 if paired {
@@ -289,6 +334,7 @@ struct SpotDLView: View {
         paired = connection?.paired ?? false
         message = nil
         code = ""
+        phoneCode = nil
         results = []
         selection = []
     }
@@ -302,6 +348,19 @@ struct SpotDLView: View {
                 paired = true
                 code = ""
             }
+        }
+    }
+
+    private func showPhoneCode() {
+        guard let connection else { return }
+        run {
+            let pairing = try await connection.requestPhoneCode()
+            try Task.checkCancellation()
+            phoneCode = pairing.code
+            defer { if !Task.isCancelled { phoneCode = nil } }
+            try await connection.completePhonePairing(pairing)
+            try Task.checkCancellation()
+            paired = true
         }
     }
 
