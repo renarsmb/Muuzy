@@ -150,8 +150,18 @@ final class AudioLibrary: ObservableObject {
     }
 
     private func restoreBookmark() -> Bool {
-        guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey),
-              let bookmark = try? JSONDecoder().decode(PlaybackBookmark.self, from: data) else { return false }
+        let saved = UserDefaults.standard.data(forKey: Self.bookmarkKey)
+            .flatMap { try? JSONDecoder().decode(PlaybackBookmark.self, from: $0) }
+        if let saved, restore(saved) { return true }
+
+        // Older versions saved the last played song but had no playback bookmark.
+        for recent in availableRecents where recent.id != saved?.song.id {
+            if restore(PlaybackBookmark(song: recent, position: 0, duration: 0)) { return true }
+        }
+        return false
+    }
+
+    private func restore(_ bookmark: PlaybackBookmark) -> Bool {
         if let song = songs.first(where: { $0.libraryKey == bookmark.song.id }), load(song) {
             selectLocalContext(song, from: songs)
             seek(to: bookmark.position)

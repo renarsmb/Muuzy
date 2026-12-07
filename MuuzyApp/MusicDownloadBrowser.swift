@@ -23,7 +23,7 @@ final class MusicDownloadBrowser: NSObject, ObservableObject, WKNavigationDelega
     private var transfers: [ObjectIdentifier: Transfer] = [:]
 
     private(set) lazy var webView: WKWebView = {
-        let view = WKWebView()
+        let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         view.navigationDelegate = self
         return view
     }()
@@ -32,7 +32,7 @@ final class MusicDownloadBrowser: NSObject, ObservableObject, WKNavigationDelega
         let address = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !address.isEmpty else { return }
         let string = address.contains("://") ? address : "https://" + address
-        guard let url = URL(string: string), url.scheme?.lowercased() == "https", url.host() != nil else {
+        guard let url = URL(string: string), url.scheme?.lowercased() == "https", url.host != nil else {
             pageError = true
             return
         }
