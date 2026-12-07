@@ -57,9 +57,9 @@ struct SongLyrics {
 
 struct LyricsClient {
     private struct Result: Decodable {
-        let trackName: String
-        let artistName: String
-        let duration: Double
+        let trackName: String?
+        let artistName: String?
+        let duration: Double?
         let instrumental: Bool
         let syncedLyrics: String?
         let plainLyrics: String?
@@ -95,25 +95,34 @@ struct LyricsClient {
         let results = try JSONDecoder().decode([Result].self, from: data)
         let title = normalized(query.title)
         let artist = query.artist.map(normalized)
-        let candidates = results.filter { result in
-            guard !result.instrumental, normalized(result.trackName) == title else { return false }
-            if let artist, normalized(result.artistName) != artist { return false }
-            if duration > 0 { return abs(result.duration - duration) <= 3 }
-            return artist != nil
+        let candidates = results.compactMap { result -> (result: Result, gap: Double, artist: String)? in
+            guard !result.instrumental, let trackName = result.trackName,
+                  normalized(trackName) == title else { return nil }
+            let candidateArtist = result.artistName.map(normalized) ?? ""
+            if let artist, candidateArtist != artist { return nil }
+            if duration > 0, let length = result.duration, length > 0 {
+                let gap = abs(length - duration)
+                return gap <= 3 ? (result, gap, candidateArtist) : nil
+            }
+            return artist == nil ? nil : (result, .infinity, candidateArtist)
         }
-        if artist == nil, Set(candidates.map { normalized($0.artistName) }).count > 1 { return nil }
+        if artist == nil, Set(candidates.map { $0.artist }).count > 1 { return nil }
 
         var plainText: String?
-        for result in candidates.sorted(by: { abs($0.duration - duration) < abs($1.duration - duration) }) {
+        for candidate in candidates.sorted(by: { $0.gap < $1.gap }) {
+            let result = candidate.result
             let lines = SongLyrics.parse(result.syncedLyrics ?? "")
             let text = result.plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if lines.contains(where: { !$0.text.isEmpty }) {
-                if duration > 0 { return SongLyrics(lines: lines, plainText: text) }
-                if plainText == nil {
+            if lines.contains(where: { !$0.text.isEmpty }), candidate.gap.isFinite {
+                return SongLyrics(lines: lines, plainText: text)
+            }
+            if plainText == nil {
+                if let text, !text.isEmpty {
+                    plainText = text
+                } else if lines.contains(where: { !$0.text.isEmpty }) {
                     plainText = lines.map(\.text).joined(separator: "\n")
                 }
             }
-            if plainText == nil, let text, !text.isEmpty { plainText = text }
         }
         return plainText.map { SongLyrics(lines: [], plainText: $0) }
     }
