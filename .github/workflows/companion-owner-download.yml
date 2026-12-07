@@ -1,12 +1,12 @@
 name: Build the Muuzy Windows executable
 on:
   push:
-    branches: [muuzy/windows-download-fallback]
+    branches: [muuzy/companion-owner-download]
 permissions:
   contents: write
 jobs:
   package:
-    runs-on: windows-2022
+    runs-on: windows-latest
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
