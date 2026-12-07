@@ -33,19 +33,19 @@ enum OfflineMusicFiles {
         let title: String
         let artist: String?
         let filename: String
+        var album: String?
+        var spotDLTrackID: String?
 
         func song(in folder: URL) -> LocalSong {
             LocalSong(url: folder.appending(component: filename), title: title,
-                      artist: artist ?? "Downloaded audio", browserDownloadID: id)
+                      artist: artist ?? "Downloaded audio", album: album,
+                      browserDownloadID: id, spotDLTrackID: spotDLTrackID)
         }
     }
 
     static func saveBrowserFile(_ source: URL, suggestedName: String) async throws -> (LocalSong, TimeInterval) {
         let files = FileManager.default
         defer { try? files.removeItem(at: source) }
-        let audioFile = try AVAudioFile(forReading: source)
-        let duration = Double(audioFile.length) / audioFile.processingFormat.sampleRate
-        guard duration.isFinite, duration > 0 else { throw URLError(.cannotDecodeContentData) }
         let rawName = (suggestedName as NSString).deletingPathExtension
         let cleanName = rawName.replacingOccurrences(
             of: #"(?i)^\s*(?:\[(?:ytmp3|spotidownloader)[^\]]*\]|(?:ytmp3|spotidownloader)(?:\.[a-z]+)?\s*[-_])\s*"#,
@@ -59,18 +59,33 @@ enum OfflineMusicFiles {
         let taggedArtist = await LyricsClient.metadataValue(.commonIdentifierArtist, in: metadata)
         let title = taggedTitle ?? parts?.last ?? (cleanName.isEmpty ? "Downloaded song" : cleanName)
         let artist = taggedArtist ?? parts?.first
+        let album = await LyricsClient.metadataValue(.commonIdentifierAlbumName, in: metadata)
+        return try saveDownloadedFile(source, extension: source.pathExtension, title: title, artist: artist, album: album)
+    }
+
+    static func saveDownloadedFile(_ source: URL, extension ext: String, title: String, artist: String?,
+                                   album: String? = nil, spotDLTrackID: String? = nil) throws -> (LocalSong, TimeInterval) {
+        let files = FileManager.default
+        let format = ext.lowercased()
+        guard ["mp3", "m4a", "aac", "wav", "flac", "caf", "aiff", "aif"].contains(format) else {
+            throw URLError(.cannotDecodeContentData)
+        }
         let id = UUID()
         let root = try folder()
         let directory = root.appending(component: "\(safeFilename(title)) - \(id.uuidString.prefix(8))")
         let staging = root.appending(component: ".\(id.uuidString)")
         try files.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? files.removeItem(at: staging) }
-        let filename = "\(safeFilename(title)).\(source.pathExtension)"
+        let filename = "\(safeFilename(title)).\(format)"
         let output = staging.appending(component: filename)
         try files.moveItem(at: source, to: output)
+        let audioFile = try AVAudioFile(forReading: output)
+        let duration = Double(audioFile.length) / audioFile.processingFormat.sampleRate
+        guard duration.isFinite, duration > 0 else { throw URLError(.cannotDecodeContentData) }
         try files.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
                                 ofItemAtPath: output.path)
-        let entry = BrowserTrack(id: id, title: title, artist: artist, filename: filename)
+        let entry = BrowserTrack(id: id, title: title, artist: artist, filename: filename,
+                                 album: album, spotDLTrackID: spotDLTrackID)
         try JSONEncoder().encode(entry).write(to: staging.appending(path: "BrowserTrack.json"), options: .atomic)
         try files.moveItem(at: staging, to: directory)
         return (entry.song(in: directory), duration)
@@ -92,18 +107,44 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
 
     struct Completion: Codable {
         var id = UUID()
-        let track: CatalogTrack
+        let trackID: String
+        let title: String
         let succeeded: Bool
     }
 
-    private let completionKey = "muuzy.latestCatalogDownload"
-    var savedCompletion: Completion? {
-        guard let data = UserDefaults.standard.data(forKey: completionKey) else { return nil }
-        return try? JSONDecoder().decode(Completion.self, from: data)
+    private enum Job: Codable {
+        case catalog(CatalogTrack)
+        case convert(SpotDLJob)
+        case fetch(SpotDLJob, String)
+
+        var trackID: String {
+            switch self {
+            case .catalog(let track): track.id
+            case .convert(let job), .fetch(let job, _): job.song.id
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .catalog(let track): track.title
+            case .convert(let job), .fetch(let job, _): job.song.name
+            }
+        }
+    }
+
+    private let completionKey = "muuzy.downloadCompletions"
+    var savedCompletions: [Completion] {
+        guard let data = UserDefaults.standard.data(forKey: completionKey) else { return [] }
+        return (try? JSONDecoder().decode([Completion].self, from: data)) ?? []
     }
 
     func dismissCompletion(_ id: UUID) {
-        if savedCompletion?.id == id { UserDefaults.standard.removeObject(forKey: completionKey) }
+        storeCompletions(savedCompletions.filter { $0.id != id })
+    }
+
+    private func storeCompletions(_ results: [Completion]) {
+        if results.isEmpty { UserDefaults.standard.removeObject(forKey: completionKey) }
+        else if let data = try? JSONEncoder().encode(results) { UserDefaults.standard.set(data, forKey: completionKey) }
     }
 
     // The delegate and app lifecycle callbacks are both delivered on the main queue.
@@ -113,6 +154,7 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
         configuration.sessionSendsLaunchEvents = true
         configuration.isDiscretionary = false
         configuration.waitsForConnectivity = true
+        configuration.httpMaximumConnectionsPerHost = 3
         return URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
     }()
 
@@ -120,34 +162,54 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
 
     func activeTrackIDs() async -> Set<String> {
         let tasks = await session.allTasks
-        return Set(tasks.compactMap { track(for: $0)?.id })
+        return Set(tasks.compactMap { job(for: $0)?.trackID })
     }
 
     func start(_ track: CatalogTrack) throws {
-        let metadata = try JSONEncoder().encode(track).base64EncodedString()
-        let task = session.downloadTask(with: track.mediaURL)
+        try start(.catalog(track), request: URLRequest(url: track.mediaURL))
+    }
+
+    func start(_ job: SpotDLJob) throws {
+        try start(.convert(job), request: job.server.prepare(job))
+    }
+
+    private func start(_ job: Job, request: URLRequest) throws {
+        let metadata = try JSONEncoder().encode(job).base64EncodedString()
+        let task = session.downloadTask(with: request)
         task.taskDescription = metadata
         task.resume()
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
-        guard let track = track(for: downloadTask) else { return }
-        let succeeded: Bool
+        guard let job = job(for: downloadTask) else { return }
         do {
             guard let http = downloadTask.response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
-            try OfflineMusicFiles.save(location, track: track)
-            succeeded = true
+            switch job {
+            case .catalog(let track):
+                try OfflineMusicFiles.save(location, track: track)
+            case .convert(let request):
+                let data = try Data(contentsOf: location)
+                let path = try JSONDecoder().decode(String.self, from: data)
+                let extensionName = (path as NSString).pathExtension
+                let media = try request.server.file(path, clientID: request.clientID)
+                try start(.fetch(request, extensionName), request: media)
+                return
+            case .fetch(let request, let extensionName):
+                _ = try OfflineMusicFiles.saveDownloadedFile(location, extension: extensionName, title: request.song.name,
+                                                             artist: request.song.artist, album: request.song.albumName,
+                                                             spotDLTrackID: request.song.id)
+            }
+            finish(job, succeeded: true)
         } catch {
-            succeeded = false
+            finish(job, succeeded: false)
         }
-        finish(track, succeeded: succeeded)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard error != nil, let track = track(for: task) else { return }
-        finish(track, succeeded: false)
+        guard error != nil, let job = job(for: task) else { return }
+        finish(job, succeeded: false)
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
@@ -158,18 +220,18 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
         }
     }
 
-    private func track(for task: URLSessionTask) -> CatalogTrack? {
+    private func job(for task: URLSessionTask) -> Job? {
         guard let description = task.taskDescription, let data = Data(base64Encoded: description) else { return nil }
-        return try? JSONDecoder().decode(CatalogTrack.self, from: data)
+        if let job = try? JSONDecoder().decode(Job.self, from: data) { return job }
+        return (try? JSONDecoder().decode(CatalogTrack.self, from: data)).map(Job.catalog)
     }
 
-    private func finish(_ track: CatalogTrack, succeeded: Bool) {
-        let result = Completion(track: track, succeeded: succeeded)
-        if let data = try? JSONEncoder().encode(result) {
-            UserDefaults.standard.set(data, forKey: completionKey)
-        }
+    private func finish(_ job: Job, succeeded: Bool) {
+        let result = Completion(trackID: job.trackID, title: job.title, succeeded: succeeded)
+        storeCompletions(Array((savedCompletions + [result]).suffix(100)))
         NotificationCenter.default.post(name: Self.didComplete, object: result)
     }
+
 }
 
 struct DownloadToast: ViewModifier {

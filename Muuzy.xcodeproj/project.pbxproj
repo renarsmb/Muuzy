@@ -11,7 +11,6 @@
         A00000000000000000000003 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000003; };
         A00000000000000000000004 /* Era.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000004; };
         A00000000000000000000005 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000005; };
-        A00000000000000000000006 /* Midnight Loop.m4a in Resources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000006; };
         A00000000000000000000007 /* PlaylistMix.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000008; };
         A00000000000000000000008 /* MixAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000009; };
         A00000000000000000000009 /* PlaylistMixView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000A; };
@@ -30,6 +29,10 @@
         A00000000000000000000016 /* PlaybackQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000017; };
         A00000000000000000000017 /* OfflineMusic.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000018; };
         A00000000000000000000018 /* MusicDownloadBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000019; };
+        A00000000000000000000019 /* SongArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001A; };
+        A0000000000000000000001A /* SongManagement.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001B; };
+        A0000000000000000000001B /* SpotifyFeatures.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001C; };
+        A0000000000000000000001C /* SpotDL.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001D; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -38,7 +41,6 @@
         B00000000000000000000003 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
         B00000000000000000000004 /* Era.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Era.swift; sourceTree = "<group>"; };
         B00000000000000000000005 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-        B00000000000000000000006 /* Midnight Loop.m4a */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Midnight Loop.m4a"; sourceTree = "<group>"; };
         B00000000000000000000007 /* Muuzy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Muuzy.app; sourceTree = BUILT_PRODUCTS_DIR; };
         B00000000000000000000008 /* PlaylistMix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistMix.swift; sourceTree = "<group>"; };
         B00000000000000000000009 /* MixAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixAnalysis.swift; sourceTree = "<group>"; };
@@ -58,6 +60,10 @@
         B00000000000000000000017 /* PlaybackQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackQueueView.swift; sourceTree = "<group>"; };
         B00000000000000000000018 /* OfflineMusic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineMusic.swift; sourceTree = "<group>"; };
         B00000000000000000000019 /* MusicDownloadBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicDownloadBrowser.swift; sourceTree = "<group>"; };
+        B0000000000000000000001A /* SongArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongArtwork.swift; sourceTree = "<group>"; };
+        B0000000000000000000001B /* SongManagement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongManagement.swift; sourceTree = "<group>"; };
+        B0000000000000000000001C /* SpotifyFeatures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyFeatures.swift; sourceTree = "<group>"; };
+        B0000000000000000000001D /* SpotDL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotDL.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -74,11 +80,14 @@
                 B00000000000000000000003,
                 B00000000000000000000004,
                 B00000000000000000000005,
-                B00000000000000000000006,
                 B00000000000000000000013,
                 B00000000000000000000014,
                 B00000000000000000000015,
                 B00000000000000000000016,
+                B0000000000000000000001A,
+                B0000000000000000000001B,
+                B0000000000000000000001C,
+                B0000000000000000000001D,
                 B00000000000000000000019,
                 B00000000000000000000018,
                 B00000000000000000000017,
@@ -140,7 +149,7 @@
         E00000000000000000000001 /* Sources */ = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000B, A0000000000000000000000C, A0000000000000000000000D, A0000000000000000000000E, A0000000000000000000000F, A00000000000000000000010, A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, A00000000000000000000014, A00000000000000000000015, A00000000000000000000016, A00000000000000000000017, A00000000000000000000018, A00000000000000000000004);
+            files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000B, A0000000000000000000000C, A0000000000000000000000D, A0000000000000000000000E, A0000000000000000000000F, A00000000000000000000010, A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, A00000000000000000000014, A00000000000000000000015, A00000000000000000000016, A00000000000000000000017, A00000000000000000000018, A00000000000000000000019, A0000000000000000000001A, A0000000000000000000001B, A0000000000000000000001C, A00000000000000000000004);
             runOnlyForDeploymentPostprocessing = 0;
         };
 /* End PBXSourcesBuildPhase section */
@@ -158,7 +167,7 @@
         E00000000000000000000003 /* Resources */ = {
             isa = PBXResourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (A00000000000000000000005, A00000000000000000000006);
+            files = (A00000000000000000000005);
             runOnlyForDeploymentPostprocessing = 0;
         };
 /* End PBXResourcesBuildPhase section */

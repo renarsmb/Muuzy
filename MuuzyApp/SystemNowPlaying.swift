@@ -4,7 +4,7 @@ import UIKit
 
 @MainActor
 final class SystemNowPlaying {
-    private var songID: LocalSong.ID?
+    private var artworkKey: String?
     private var artwork: MPMediaItemArtwork?
     private var artworkTask: Task<Void, Never>?
     private var info: [String: Any] = [:]
@@ -51,14 +51,16 @@ final class SystemNowPlaying {
     }
 
     func update(song: LocalSong, duration: Double, time: Double, rate: Double,
-                hasPrevious: Bool, hasNext: Bool) {
-        if songID != song.id {
-            songID = song.id
+                hasPrevious: Bool, hasNext: Bool, online: Bool) {
+        let key = "\(song.id)|\(song.title)|\(song.artist)|\(song.album ?? "")|\(online)"
+        if artworkKey != key {
+            artworkKey = key
             artwork = nil
             artworkTask?.cancel()
             artworkTask = Task { [weak self] in
-                let image = await Self.loadArtwork(song)
-                guard let self, !Task.isCancelled, self.songID == song.id, let image else { return }
+                let data = await AlbumArtwork.shared.data(for: song, online: online)
+                guard let self, !Task.isCancelled, self.artworkKey == key,
+                      let data, let image = UIImage(data: data) else { return }
                 self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                 self.info[MPMediaItemPropertyArtwork] = self.artwork
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
@@ -75,7 +77,7 @@ final class SystemNowPlaying {
             MPNowPlayingInfoPropertyExternalContentIdentifier: song.libraryKey
         ]
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
-        if let album = song.catalogTrack?.album { info[MPMediaItemPropertyAlbumTitle] = album }
+        if let album = song.album ?? song.catalogTrack?.album { info[MPMediaItemPropertyAlbumTitle] = album }
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
 
@@ -88,7 +90,7 @@ final class SystemNowPlaying {
     func clear() {
         artworkTask?.cancel()
         artworkTask = nil
-        songID = nil
+        artworkKey = nil
         artwork = nil
         info = [:]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -100,15 +102,4 @@ final class SystemNowPlaying {
         handlers.append((command, command.addTarget(handler: handler)))
     }
 
-    private static func loadArtwork(_ song: LocalSong) async -> UIImage? {
-        if let url = song.catalogTrack?.artworkURL {
-            guard let (data, response) = try? await URLSession.shared.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            return UIImage(data: data)
-        }
-        let metadata = (try? await AVURLAsset(url: song.url).load(.commonMetadata)) ?? []
-        guard let item = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierArtwork).first,
-              let data = try? await item.load(.dataValue) else { return nil }
-        return UIImage(data: data)
-    }
 }

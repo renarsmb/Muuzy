@@ -32,7 +32,7 @@ enum QueuePlacement: String, CaseIterable, Identifiable {
 struct PlaybackQueue {
     struct Entry: Identifiable {
         var id = UUID()
-        let song: LocalSong
+        var song: LocalSong
         var placement: QueuePlacement? = nil
     }
 
@@ -82,6 +82,12 @@ struct PlaybackQueue {
     mutating func remove(_ id: Entry.ID) {
         if let position = upcoming.firstIndex(where: { $0.id == id }) {
             entries.remove(at: position)
+        }
+    }
+
+    mutating func updateSong(_ song: LocalSong) {
+        for position in entries.indices where entries[position].song.libraryKey == song.libraryKey {
+            entries[position].song = song
         }
     }
 

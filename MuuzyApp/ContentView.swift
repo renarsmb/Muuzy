@@ -37,7 +37,7 @@ struct ContentView: View {
         func symbol(selected: Bool) -> String {
             switch self {
             case .home: selected ? "house.fill" : "house"
-            case .library: selected ? "books.vertical.fill" : "books.vertical"
+            case .library: selected ? "square.stack.fill" : "square.stack"
             case .search: "magnifyingglass"
             case .profile: selected ? "person.crop.circle.fill" : "person.crop.circle"
             }
@@ -55,7 +55,7 @@ struct ContentView: View {
             switch self {
             case .all: true
             case .downloads: song.catalogTrack != nil || song.browserDownloadID != nil
-            case .files: song.catalogTrack == nil && song.browserDownloadID == nil && !song.isDemo
+            case .files: song.catalogTrack == nil && song.browserDownloadID == nil
             }
         }
 
@@ -102,6 +102,9 @@ struct ContentView: View {
     @State private var showingPlayer = false
     @State private var showingLyrics = false
     @State private var showingQueue = false
+    @State private var showingSongManagement = false
+    @State private var showingSpotDL = false
+    @State private var editingLyrics: LocalSong?
     @State private var showingDownloadBrowser = false
     @State private var editingFromPlayer = false
     @State private var searchQuery = ""
@@ -144,8 +147,11 @@ struct ContentView: View {
     var body: some View {
         TabView(selection: $page) {
             ForEach(Page.allCases) { item in
-                Tab(item.rawValue, systemImage: item.symbol(selected: false), value: item) {
+                Tab(value: item) {
                     tabPage(item)
+                } label: {
+                    Image(systemName: item.symbol(selected: page == item))
+                        .accessibilityLabel(Text(item.rawValue))
                 }
             }
         }
@@ -163,6 +169,8 @@ struct ContentView: View {
             seeking = false
             showingLyrics = false
         }) { playerOverlay }
+        .sheet(isPresented: $showingSongManagement) { ManageSongsView(audio: audio) }
+        .sheet(isPresented: $showingSpotDL) { SpotDLView(audio: audio) }
         .sheet(isPresented: $showingEraSettings) { eraSettings }
         .sheet(isPresented: $showingMixes) {
             PlaylistMixView(store: mixStore, audio: audio) { showingMixes = false }
@@ -216,13 +224,14 @@ struct ContentView: View {
             } label: {
                 HStack(spacing: 9) {
                     Group {
-                        if let track = audio.selected?.catalogTrack {
-                            CatalogArtwork(url: track.artworkURL)
-                        } else {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10).fill(accent.opacity(0.30))
+                        if let song = audio.selected {
+                            SongArtwork(song: song, online: false) {
                                 Image(systemName: "music.note").font(.footnote.weight(.semibold))
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .background(accent.opacity(0.30))
                             }
+                        } else {
+                            Image(systemName: "music.note").font(.footnote.weight(.semibold))
                         }
                     }
                     .frame(width: 34, height: 34)
@@ -326,7 +335,10 @@ struct ContentView: View {
                 }
                 .pairedGlass(spacing: 8)
 
-                if !audio.offlineMode { OpenCatalogView(audio: audio, query: "", popularPreview: true) }
+                if !audio.offlineMode {
+                    SpotifyFeatures()
+                    OpenCatalogView(audio: audio, query: "", popularPreview: true)
+                }
 
                 if !audio.availableRecents.isEmpty {
                     VStack(alignment: .leading, spacing: 9) {
@@ -389,7 +401,8 @@ struct ContentView: View {
 
     private var playerOverlay: some View {
         let lookup = PlayerLyrics.Lookup(songID: audio.selected?.id, hasDuration: audio.duration > 0,
-                                         allowNetwork: !audio.offlineMode, attempt: playerLyrics.attempt)
+                                         allowNetwork: !audio.offlineMode, attempt: playerLyrics.attempt,
+                                         revision: audio.lyricsRevision)
         return VStack(spacing: 8) {
             HStack {
                 Button {
@@ -423,6 +436,8 @@ struct ContentView: View {
             .padding(.top, 16)
 
             if showingLyrics, let song = audio.selected {
+                Button("Edit Lyrics", systemImage: "square.and.pencil") { editingLyrics = song }
+                    .buttonStyle(PlayerGlassButtonStyle())
                 LyricsView(audio: audio, lyrics: playerLyrics, song: song, tint: activeGlassTint)
                     .id(song.id)
                     .frame(maxWidth: 560, maxHeight: .infinity)
@@ -486,6 +501,14 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $editingFromPlayer) { themeEditor }
         .sheet(isPresented: $showingQueue) {
             PlaybackQueueView(audio: audio, tint: lavender)
+        }
+        .sheet(item: $editingLyrics) { song in
+            NavigationStack {
+                LyricsTimingEditor(audio: audio, song: song)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Done") { editingLyrics = nil } }
+                    }
+            }
         }
         .task(id: lookup) {
             await playerLyrics.load(lookup, song: audio.selected, duration: audio.duration)
@@ -571,11 +594,17 @@ struct ContentView: View {
 
     @ViewBuilder
     private var playerCover: some View {
-        if let track = audio.selected?.catalogTrack {
+        if let song = audio.selected {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    CatalogArtwork(url: track.artworkURL)
+                    SongArtwork(song: song, online: !audio.offlineMode) {
+                        if let track = song.catalogTrack, !audio.offlineMode {
+                            CatalogArtwork(url: track.artworkURL)
+                        } else {
+                            deviceFace
+                        }
+                    }
                 }
                 .overlay(alignment: .bottom) {
                     coverTitle
@@ -636,8 +665,8 @@ struct ContentView: View {
 
     private var playerArtwork: some View {
         Group {
-            if let track = audio.selected?.catalogTrack {
-                CatalogArtwork(url: track.artworkURL)
+            if let song = audio.selected {
+                SongArtwork(song: song, online: !audio.offlineMode) { deviceFace }
                     .frame(maxWidth: .infinity)
                     .frame(height: 228)
                     .clipShape(RoundedRectangle(cornerRadius: 27))
@@ -850,6 +879,10 @@ struct ContentView: View {
                     }
                     .buttonStyle(PlayerGlassButtonStyle())
                 }
+                Button("Offline Downloader V2", systemImage: "arrow.down.circle") {
+                    showingSpotDL = true
+                }
+                .buttonStyle(PlayerGlassButtonStyle())
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
@@ -938,6 +971,10 @@ struct ContentView: View {
                 .playerGlass(cornerRadius: 22, interactive: true)
             }
             .buttonStyle(.plain)
+            Button("Manage Songs", systemImage: "music.note.list") { showingSongManagement = true }
+                .buttonStyle(PlayerGlassButtonStyle())
+            Button("Offline Downloader V2", systemImage: "arrow.down.circle") { showingSpotDL = true }
+                .buttonStyle(PlayerGlassButtonStyle())
             Button("Era appearance", systemImage: "paintpalette") { showingEraSettings = true }
                 .buttonStyle(PlayerGlassButtonStyle())
         }
@@ -955,15 +992,10 @@ struct ContentView: View {
             audio.play(song, in: source)
         } label: {
             HStack(spacing: 11) {
-                Group {
-                    if let track = song.catalogTrack {
-                        CatalogArtwork(url: track.artworkURL)
-                    } else {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 8).fill(lavender.opacity(0.25))
-                            Image(systemName: "music.note").font(.body.weight(.semibold))
-                        }
-                    }
+                SongArtwork(song: song, online: false) {
+                    Image(systemName: "music.note").font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(lavender.opacity(0.25))
                 }
                 .frame(width: 43, height: 43)
                 .clipShape(RoundedRectangle(cornerRadius: 8))

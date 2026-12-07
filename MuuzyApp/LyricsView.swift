@@ -12,6 +12,7 @@ final class PlayerLyrics: ObservableObject {
         let hasDuration: Bool
         let allowNetwork: Bool
         let attempt: Int
+        let revision: Int
     }
 
     @Published private var phase: Phase = .loading
@@ -70,9 +71,8 @@ struct LyricsView: View {
             case .unavailable:
                 ContentUnavailableView(
                     "No lyrics found", systemImage: "quote.bubble",
-                    description: Text(song.isDemo ? "Midnight Loop is an instrumental demo."
-                                      : audio.offlineMode ? "Lyrics aren’t saved on this iPhone for this song."
-                                      : "LRCLIB couldn’t match this recording. Imported tracks match best with title and artist tags.")
+                    description: Text(audio.offlineMode ? "Lyrics aren’t saved on this iPhone for this song."
+                                      : "Import an LRC file or edit lyrics in Settings.")
                 )
             case .failed:
                 ContentUnavailableView {
@@ -85,10 +85,12 @@ struct LyricsView: View {
                 }
             case .available(let lyrics):
                 lyricSheet(lyrics)
-                Link("Lyrics from LRCLIB", destination: LyricsClient.source)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
+                if LocalLyricFiles.load(for: song) == nil {
+                    Link("Lyrics from LRCLIB", destination: LyricsClient.source)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                }
             }
         }
     }
@@ -163,7 +165,7 @@ struct LyricsView: View {
             following = true
             audio.seek(to: line.start)
         } label: {
-            Text(verbatim: line.text)
+            beatText(line, isActive: isActive)
                 .font(.system(.title, design: .rounded, weight: .heavy))
                 .foregroundStyle(isActive ? Color.primary : Color.secondary)
                 .multilineTextAlignment(.leading)
@@ -177,6 +179,20 @@ struct LyricsView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(isActive ? [.isSelected] : [])
         .accessibilityHint("Seeks to this lyric")
+    }
+
+    private func beatText(_ line: SongLyrics.Line, isActive: Bool) -> Text {
+        let beats = line.beats ?? []
+        guard isActive, !beats.isEmpty else { return Text(verbatim: line.text) }
+        let words = line.text.split(whereSeparator: \.isWhitespace)
+        let elapsed = beats.filter { $0 <= audio.time }.count
+        var text = AttributedString()
+        for (index, word) in words.enumerated() {
+            var part = AttributedString((index == 0 ? "" : " ") + String(word))
+            part.foregroundColor = index < elapsed ? Color.primary : Color.secondary
+            text += part
+        }
+        return Text(text)
     }
 
     private func scroll(to id: Int?, in reader: ScrollViewProxy) {

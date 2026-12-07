@@ -6,6 +6,8 @@ struct SongLyrics: Codable {
         let id: Int
         let start: TimeInterval
         let text: String
+        var end: TimeInterval?
+        var beats: [TimeInterval]?
     }
 
     let lines: [Line]
@@ -23,11 +25,13 @@ struct SongLyrics: Codable {
             }
         }
         guard lower > lines.startIndex, !lines[lower - 1].text.isEmpty else { return nil }
-        return lines[lower - 1]
+        let line = lines[lower - 1]
+        if let end = line.end, time >= end { return nil }
+        return line
     }
 
     static func parse(_ lrc: String) -> [Line] {
-        let timestamp = #/\[(\d+):([0-5]\d)(?:[.:](\d{1,3}))?\]/#
+        let timestamp = #/\[(\d+)[:.]([0-5]\d)(?:[.:](\d{1,3}))?\]/#
         let offsetTag = #/\[offset:([+-]?\d+)\]/#
         let offset = lrc.firstMatch(of: offsetTag).flatMap { Double($0.1) } ?? 0
 
@@ -73,6 +77,7 @@ struct LyricsClient {
     static let source = URL(string: "https://lrclib.net")!
 
     func lyrics(for song: LocalSong, duration: TimeInterval, allowNetwork: Bool = true) async throws -> SongLyrics? {
+        if let edited = LocalLyricFiles.load(for: song) { return edited }
         let cache = song.url.deletingLastPathComponent().appending(component: "Lyrics.json")
         let shouldCache = song.url.isFileURL && (song.browserDownloadID != nil || song.catalogTrack != nil)
         if shouldCache, let data = try? Data(contentsOf: cache),
@@ -88,7 +93,6 @@ struct LyricsClient {
     }
 
     private func fetchLyrics(for song: LocalSong, duration: TimeInterval) async throws -> SongLyrics? {
-        guard !song.isDemo else { return nil }
         let query = await query(for: song)
         try Task.checkCancellation()
 
@@ -143,25 +147,8 @@ struct LyricsClient {
     }
 
     private func query(for song: LocalSong) async -> Query {
-        if let catalog = song.catalogTrack {
-            return Query(title: catalog.title, artist: catalog.artist)
-        }
-        if song.browserDownloadID != nil {
-            return Query(title: song.title, artist: song.artist == "Downloaded audio" ? nil : song.artist)
-        }
-        let asset = AVURLAsset(url: song.url)
-        let metadata = (try? await asset.load(.commonMetadata)) ?? []
-        let title = await Self.metadataValue(.commonIdentifierTitle, in: metadata)
-        let artist = await Self.metadataValue(.commonIdentifierArtist, in: metadata)
-        let filename = song.title
-        if let separator = filename.range(of: " - ") {
-            let fallbackTitle = String(filename[separator.upperBound...]).trimmingCharacters(in: .whitespaces)
-            let fallbackArtist = String(filename[..<separator.lowerBound]).trimmingCharacters(in: .whitespaces)
-            if !fallbackTitle.isEmpty, !fallbackArtist.isEmpty {
-                return Query(title: title ?? fallbackTitle, artist: artist ?? fallbackArtist)
-            }
-        }
-        return Query(title: title ?? filename, artist: artist)
+        let identity = await TrackIdentity.read(song)
+        return Query(title: identity.title, artist: identity.artist)
     }
 
     static func metadataValue(_ identifier: AVMetadataIdentifier, in metadata: [AVMetadataItem]) async -> String? {

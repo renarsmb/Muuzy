@@ -53,10 +53,11 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/MuuzyBuild" \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Verify playback resources
+      - name: Verify media configuration
         run: |
           app="$RUNNER_TEMP/MuuzyBuild/Build/Products/Debug-iphonesimulator/Muuzy.app"
-          test -s "$app/Midnight Loop.m4a"
+          test ! -e "$app/Midnight Loop.m4a"
+          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes:0' "$app/Info.plist" | grep -Fx audio
 
   package-ipa:
     name: Package unsigned iPhone IPA

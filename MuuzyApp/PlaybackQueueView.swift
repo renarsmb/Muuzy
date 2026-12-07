@@ -296,7 +296,7 @@ struct SongSwipeActions: ViewModifier {
                 }
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                if song.url.isFileURL, !song.isDemo {
+                if song.url.isFileURL {
                     Button("Delete", systemImage: "trash", role: .destructive) {
                         confirmingDelete = true
                     }

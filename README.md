@@ -12,7 +12,6 @@ Muuzy is an iPhone music player with customizable controls and themes. Its contr
 
 Open `Muuzy.xcodeproj` in Xcode 26 or later. Select the **Muuzy** scheme and an iPhone simulator running iOS 26 or later, then choose **Run**. To run on a physical iPhone, select your development team under **Signing & Capabilities**.
 
-- In **Home → Now Playing**, press play to hear the bundled original demo track, *Midnight Loop*.
 - In **Library**, use **Import Audio** to add tracks from Files. Muuzy keeps a local copy.
 - In **Search**, browse the free music catalog or look up a local song, artist, release, or genre.
 - In **Profile and Settings → Customize Player**, pick a theme or accent and drag to reorder the playback controls.
@@ -43,7 +42,7 @@ Open **Library → Playlist Mix**, create a playlist, and add songs from your lo
 
 Muuzy plays full tracks from the Internet Archive’s Free Music Archive and Netlabels collections without an account. Open **Search**, choose a release, then play a track or use the download button to keep it offline in **Library**. Saved tracks can also be used in Playlist Mix. Release and track details show the artist and license.
 
-This catalog focuses on independent and openly licensed releases. It does not include Spotify’s or Apple Music’s subscription catalogs. The demo and imported files are also available offline.
+This catalog focuses on independent and openly licensed releases. Home also features Spotify tracks through Spotify’s official player. Imported files are available offline.
 
 ### Offline listening and downloads
 
@@ -52,6 +51,16 @@ Turn on **Profile and Settings → Offline Mode** to play only songs already sav
 For an audio file you can download from a website, open **Search → Download Browser**, visit the site, and start its download. Muuzy closes the browser when it detects a supported audio file. It uses the file’s title and artist tags when available, falls back to the filename, and attempts to save matching lyrics for offline use. Browser transfers depend on the site handing WebKit a downloadable audio file.
 
 Find new downloads in **Library → Downloads** and **Files → On My iPhone → Muuzy → Music**.
+
+### Manage songs and lyrics
+
+Open **Profile and Settings → Manage Songs** to edit saved song details or swipe left to delete. Muuzy reads embedded artwork first and can look up missing covers for identified tracks while online.
+
+Open **Edit Lyrics & Timing** from a saved song or Now Playing. Edit timestamps directly, import an LRC file, or play the song and use **Start**, **Beat**, and **End & Next** to mark timing from the playhead. **End & Next** scrolls to the next line. Tap **Save** to use the edited lyrics during playback.
+
+### Offline Downloader V2
+
+Start the [Windows companion](WindowsCompanion/README.md) on your PC. Pair Muuzy using the address and six-digit code. Then search or paste a Spotify link in **Offline Downloader V2**, select the tracks, and download them. Muuzy’s background transfer session queues both the companion’s conversion requests and the resulting audio files. Keep the companion running while transfers finish.
 
 ## Build from Windows
 

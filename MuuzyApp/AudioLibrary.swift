@@ -5,16 +5,18 @@ import UIKit
 
 struct LocalSong: Identifiable {
     let url: URL
-    let title: String
-    let artist: String
-    var isDemo = false
+    var title: String
+    var artist: String
+    var album: String?
+    var hasEditedDetails = false
     var catalogTrack: CatalogTrack?
     var browserDownloadID: UUID?
+    var spotDLTrackID: String?
     var id: URL { url }
     var libraryKey: String {
         if let catalogTrack { return "catalog:" + catalogTrack.id }
         if let browserDownloadID { return "browser:" + browserDownloadID.uuidString }
-        return isDemo ? "demo:midnight-loop" : "file:" + url.lastPathComponent
+        return "file:" + url.lastPathComponent
     }
 }
 
@@ -44,6 +46,66 @@ final class AudioLibrary: ObservableObject {
     @Published private(set) var downloading: Set<String> = []
     @Published private(set) var recentTracks: [RecentTrack] = []
 
+    struct SongDetails: Codable {
+        let title: String
+        let artist: String
+        let album: String?
+    }
+
+    private static let detailsKey = "muuzy.songDetails"
+    private var songDetails = (UserDefaults.standard.data(forKey: AudioLibrary.detailsKey)
+        .flatMap { try? JSONDecoder().decode([String: SongDetails].self, from: $0) }) ?? [:]
+    @Published private(set) var lyricsRevision = 0
+
+    func saveLyrics(_ lyrics: SongLyrics, for song: LocalSong) throws {
+        try LocalLyricFiles.save(lyrics, for: song)
+        lyricsRevision += 1
+    }
+
+    func editSong(_ song: LocalSong, title: String, artist: String, album: String) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let performer = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let release = album.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = songs.firstIndex(where: { $0.id == song.id }) else { return }
+        let details = SongDetails(title: name, artist: performer.isEmpty ? "Unknown artist" : performer,
+                                  album: release.isEmpty ? nil : release)
+        songDetails[song.libraryKey] = details
+        persistSongDetails()
+        let edited = applyingDetails(to: songs[index])
+        songs[index] = edited
+        songs.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        playbackQueue.updateSong(edited)
+        queueBeforePreview?.updateSong(edited)
+        if let position = recentTracks.firstIndex(where: { $0.id == song.libraryKey }) {
+            recentTracks[position] = RecentTrack(edited)
+            if let data = try? JSONEncoder().encode(recentTracks) {
+                UserDefaults.standard.set(data, forKey: Self.historyKey)
+            }
+        }
+        if selected?.id == edited.id {
+            selected = edited
+            publishNowPlaying()
+            saveBookmark(force: true)
+        }
+        lyricsRevision += 1
+    }
+
+    private func persistSongDetails() {
+        if let data = try? JSONEncoder().encode(songDetails) {
+            UserDefaults.standard.set(data, forKey: Self.detailsKey)
+        }
+    }
+
+    private func applyingDetails(to source: LocalSong) -> LocalSong {
+        guard let details = songDetails[source.libraryKey] else { return source }
+        var song = source
+        song.title = details.title
+        song.artist = details.artist
+        song.album = details.album
+        song.hasEditedDetails = true
+        return song
+    }
+
     struct DownloadNotice: Identifiable {
         var id = UUID()
         let title: String
@@ -51,6 +113,7 @@ final class AudioLibrary: ObservableObject {
     }
 
     @Published private(set) var downloadNotice: DownloadNotice?
+    private var queuedNotices: [DownloadNotice] = []
     @Published var offlineMode = UserDefaults.standard.bool(forKey: "muuzy.offlineMode") {
         didSet {
             UserDefaults.standard.set(offlineMode, forKey: "muuzy.offlineMode")
@@ -138,7 +201,7 @@ final class AudioLibrary: ObservableObject {
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.historyKey),
            let history = try? JSONDecoder().decode([RecentTrack].self, from: data) {
-            recentTracks = history
+            recentTracks = history.filter { $0.id != "demo:midnight-loop" }
         }
         reload()
         if !restoreBookmark(), let first = songs.first {
@@ -269,14 +332,47 @@ final class AudioLibrary: ObservableObject {
             do {
                 try OfflineMusicDownloads.shared.start(track)
             } catch {
-                self.downloadFinished(.init(track: track, succeeded: false))
+                self.downloadFinished(.init(trackID: track.id, title: track.title, succeeded: false))
             }
         }
     }
 
+    func hasSpotDLSong(_ track: SpotDLSong) -> Bool {
+        songs.contains { $0.spotDLTrackID == track.id && FileManager.default.fileExists(atPath: $0.url.path) }
+    }
+
+    func queueSpotDL(_ songs: [SpotDLSong], server: SpotDLConnection) {
+        let batch = songs.filter { !hasSpotDLSong($0) && downloading.insert($0.id).inserted }
+        guard !batch.isEmpty else { return }
+        Task {
+            let clientID = UUID().uuidString
+            do {
+                try await server.connect(clientID: clientID)
+            } catch {
+                for song in batch { downloading.remove(song.id) }
+                showDownloadNotice(.init(title: "Companion connection", succeeded: false))
+                return
+            }
+            for song in batch {
+                do {
+                    try OfflineMusicDownloads.shared.start(SpotDLJob(server: server, clientID: clientID, song: song))
+                } catch {
+                    downloadFinished(.init(trackID: song.id, title: song.name, succeeded: false))
+                }
+            }
+        }
+    }
+
+    private func showDownloadNotice(_ notice: DownloadNotice) {
+        if downloadNotice == nil { downloadNotice = notice }
+        else { queuedNotices.append(notice) }
+    }
+
     func dismissDownloadNotice(_ id: DownloadNotice.ID) {
         OfflineMusicDownloads.shared.dismissCompletion(id)
-        if downloadNotice?.id == id { downloadNotice = nil }
+        if downloadNotice?.id == id {
+            downloadNotice = queuedNotices.isEmpty ? nil : queuedNotices.removeFirst()
+        }
     }
 
     private func observeDownloads() {
@@ -285,7 +381,7 @@ final class AudioLibrary: ObservableObject {
                 guard let result = notification.object as? OfflineMusicDownloads.Completion else { return }
                 self?.downloadFinished(result)
             }
-        if let saved = OfflineMusicDownloads.shared.savedCompletion { downloadFinished(saved) }
+        for saved in OfflineMusicDownloads.shared.savedCompletions { downloadFinished(saved) }
         Task { [weak self] in
             let active = await OfflineMusicDownloads.shared.activeTrackIDs()
             guard let self else { return }
@@ -294,10 +390,10 @@ final class AudioLibrary: ObservableObject {
     }
 
     private func downloadFinished(_ result: OfflineMusicDownloads.Completion) {
-        finishedSinceLaunch.insert(result.track.id)
-        downloading.remove(result.track.id)
+        finishedSinceLaunch.insert(result.trackID)
+        downloading.remove(result.trackID)
         if result.succeeded { reload() }
-        downloadNotice = DownloadNotice(id: result.id, title: result.track.title, succeeded: result.succeeded)
+        showDownloadNotice(DownloadNotice(id: result.id, title: result.title, succeeded: result.succeeded))
     }
 
     func saveBrowserDownload(_ location: URL, suggestedName: String, finished: @escaping () -> Void) {
@@ -306,7 +402,7 @@ final class AudioLibrary: ObservableObject {
             do {
                 let (song, duration) = try await OfflineMusicFiles.saveBrowserFile(location, suggestedName: suggestedName)
                 reload()
-                downloadNotice = DownloadNotice(title: song.title, succeeded: true)
+                showDownloadNotice(DownloadNotice(title: song.title, succeeded: true))
                 do {
                     _ = try await LyricsClient().lyrics(for: song, duration: duration)
                 } catch {
@@ -320,7 +416,7 @@ final class AudioLibrary: ObservableObject {
     }
 
     func reportBrowserDownloadFailure(_ filename: String) {
-        downloadNotice = DownloadNotice(title: filename, succeeded: false)
+        showDownloadNotice(DownloadNotice(title: filename, succeeded: false))
     }
 
     private func reload() {
@@ -334,11 +430,8 @@ final class AudioLibrary: ObservableObject {
             let files = imported.map {
                 LocalSong(url: $0, title: $0.deletingPathExtension().lastPathComponent, artist: "Imported audio")
             }
-            songs = (files + (try downloadedSongs())).sorted {
+            songs = (files + (try downloadedSongs())).map(applyingDetails).sorted {
                 $0.title.localizedStandardCompare($1.title) == .orderedAscending
-            }
-            if let demo = Bundle.main.url(forResource: "Midnight Loop", withExtension: "m4a") {
-                songs.insert(LocalSong(url: demo, title: "Midnight Loop", artist: "Muuzy · Demo track", isDemo: true), at: 0)
             }
         } catch {
             self.error = error.localizedDescription
@@ -368,7 +461,7 @@ final class AudioLibrary: ObservableObject {
     }
 
     func deleteSong(_ song: LocalSong) {
-        guard !song.isDemo, song.url.isFileURL,
+        guard song.url.isFileURL,
               songs.contains(where: { $0.id == song.id }) else { return }
         do {
             if song.catalogTrack != nil || song.browserDownloadID != nil {
@@ -384,6 +477,9 @@ final class AudioLibrary: ObservableObject {
             cancelFade()
             let key = song.libraryKey
             let wasSelected = selected?.libraryKey == key
+            songDetails.removeValue(forKey: key)
+            persistSongDetails()
+            LocalLyricFiles.remove(for: song)
             playbackQueue.removeSong(key)
             queueBeforePreview?.removeSong(key)
             recentTracks.removeAll { $0.id == key }
@@ -470,7 +566,7 @@ final class AudioLibrary: ObservableObject {
     }
 
     private func selectLocalContext(_ song: LocalSong, from source: [LocalSong]) {
-        let list = song.isDemo ? source : source.filter { !$0.isDemo }
+        let list = source
         let entries = list.map { PlaybackQueue.Entry(song: $0) }
         if let start = list.firstIndex(where: { $0.id == song.id }) {
             playbackQueue.setContext(entries, at: start)
@@ -518,7 +614,7 @@ final class AudioLibrary: ObservableObject {
         } else {
             stopStream()
             pausePlayback()
-            if let local = songs.first(where: { !$0.isDemo }) ?? songs.first, load(local) {
+            if let local = songs.first, load(local) {
                 selectLocalContext(local, from: songs)
             } else {
                 self.selected = nil
@@ -942,7 +1038,8 @@ final class AudioLibrary: ObservableObject {
             rate = wantsPlayback && !interrupted && player?.isPlaying == true ? Double(player?.rate ?? 1) : 0
         }
         systemPlayer.update(song: song, duration: duration, time: time, rate: rate,
-                            hasPrevious: time > 0 || playbackQueue.index != nil, hasNext: nextIndex() != nil)
+                            hasPrevious: time > 0 || playbackQueue.index != nil, hasNext: nextIndex() != nil,
+                            online: !offlineMode)
     }
 
     private func observeAudioSession() {
