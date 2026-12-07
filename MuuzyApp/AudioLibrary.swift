@@ -427,7 +427,8 @@ final class AudioLibrary: ObservableObject {
         if let stream = streamingPlayer {
             guard duration > 0 else { return }
             let target = min(max(position, 0), duration)
-            stream.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+            stream.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                        toleranceBefore: .zero, toleranceAfter: .zero)
             time = target
             return
         }

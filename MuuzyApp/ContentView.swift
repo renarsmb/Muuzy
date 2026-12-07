@@ -98,6 +98,7 @@ struct ContentView: View {
     @State private var page: Page = .home
     @State private var showingTimeMachine = false
     @State private var showingPlayer = false
+    @State private var showingLyrics = false
     @State private var editingFromPlayer = false
     @State private var searchQuery = ""
     @State private var libraryFilter: LibraryFilter = .all
@@ -164,7 +165,10 @@ struct ContentView: View {
         .onReceive(timer) { _ in audio.refresh() }
         .onChange(of: audio.selected?.id) { _, _ in seeking = false }
         .fullScreenCover(isPresented: $customization) { themeEditor }
-        .sheet(isPresented: $showingPlayer, onDismiss: { seeking = false }) { playerOverlay }
+        .sheet(isPresented: $showingPlayer, onDismiss: {
+            seeking = false
+            showingLyrics = false
+        }) { playerOverlay }
         .sheet(isPresented: $showingEraSettings) { eraSettings }
         .sheet(isPresented: $showingMixes) {
             PlaylistMixView(store: mixStore, audio: audio) { showingMixes = false }
@@ -425,19 +429,45 @@ struct ContentView: View {
             .padding(.horizontal, 22)
             .padding(.top, 16)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let custom = themeStore.activeTheme {
-                        ThemeCanvas(theme: custom, audio: audio, artwork: AnyView(playerArtwork))
-                    } else {
-                        playerPage
+            if showingLyrics, let song = audio.selected {
+                LyricsView(audio: audio, song: song, tint: activeGlassTint)
+                    .id(song.id)
+                    .frame(maxWidth: 560, maxHeight: .infinity)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity)
+
+                transportControls
+                    .padding(.horizontal, 22)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if let custom = themeStore.activeTheme {
+                            ThemeCanvas(theme: custom, audio: audio, artwork: AnyView(playerArtwork))
+                        } else {
+                            playerPage
+                        }
                     }
+                    .frame(maxWidth: 560)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 560)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 16)
-                .frame(maxWidth: .infinity)
             }
+
+            Button {
+                showingLyrics.toggle()
+            } label: {
+                Label(showingLyrics ? "Back to player" : "Lyrics",
+                      systemImage: showingLyrics ? "music.note" : "quote.bubble")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .playerGlass(cornerRadius: 22, interactive: true, tint: showingLyrics ? activeGlassTint : nil)
+            }
+            .buttonStyle(.plain)
+            .disabled(audio.selected == nil)
+            .padding(.bottom, 8)
         }
         .background { pageBackground.ignoresSafeArea() }
         .presentationDetents([.large])
@@ -494,32 +524,36 @@ struct ContentView: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
 
-                HStack(spacing: 20) {
-                    ForEach(controls) { control in
-                        Button {
-                            switch control {
-                            case .previous: audio.step(by: -1)
-                            case .playback: audio.togglePlayback()
-                            case .next: audio.step(by: 1)
-                            }
-                        } label: {
-                            Image(systemName: control.symbol(playing: audio.isPlaying))
-                                .font(.system(size: control == .playback ? 27 : 21, weight: .semibold))
-                                .frame(width: control == .playback ? 68 : 51,
-                                       height: control == .playback ? 68 : 51)
-                                .playerGlass(cornerRadius: 34, interactive: true,
-                                             tint: control == .playback ? activeGlassTint : nil)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(control.label(playing: audio.isPlaying))
-                        .disabled(audio.selected == nil)
-                    }
-                }
-                .pairedGlass(spacing: 8)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 10)
+                transportControls
+                    .padding(.top, 10)
             }
         }
+    }
+
+    private var transportControls: some View {
+        HStack(spacing: 20) {
+            ForEach(controls) { control in
+                Button {
+                    switch control {
+                    case .previous: audio.step(by: -1)
+                    case .playback: audio.togglePlayback()
+                    case .next: audio.step(by: 1)
+                    }
+                } label: {
+                    Image(systemName: control.symbol(playing: audio.isPlaying))
+                        .font(.system(size: control == .playback ? 27 : 21, weight: .semibold))
+                        .frame(width: control == .playback ? 68 : 51,
+                               height: control == .playback ? 68 : 51)
+                        .playerGlass(cornerRadius: 34, interactive: true,
+                                     tint: control == .playback ? activeGlassTint : nil)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(control.label(playing: audio.isPlaying))
+                .disabled(audio.selected == nil)
+            }
+        }
+        .pairedGlass(spacing: 8)
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
