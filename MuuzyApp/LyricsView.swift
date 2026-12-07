@@ -1,22 +1,52 @@
+import Combine
 import SwiftUI
 
-struct LyricsView: View {
-    private enum Phase {
+@MainActor
+final class PlayerLyrics: ObservableObject {
+    enum Phase {
         case loading, available(SongLyrics), unavailable, failed
     }
 
-    private struct Lookup: Hashable {
+    struct Lookup: Hashable {
+        let songID: LocalSong.ID?
         let hasDuration: Bool
         let attempt: Int
     }
 
+    @Published private var phase: Phase = .loading
+    @Published private(set) var attempt = 0
+    private var lookup: Lookup?
+
+    func phase(for song: LocalSong) -> Phase {
+        lookup?.songID == song.id ? phase : .loading
+    }
+
+    func retry() { attempt += 1 }
+
+    func load(_ key: Lookup, song: LocalSong?, duration: TimeInterval) async {
+        guard lookup != key, let song, song.id == key.songID else { return }
+        lookup = key
+        phase = .loading
+        do {
+            let lyrics = try await LyricsClient().lyrics(for: song, duration: duration)
+            try Task.checkCancellation()
+            guard lookup == key else { return }
+            phase = lyrics.map { .available($0) } ?? .unavailable
+        } catch {
+            guard lookup == key else { return }
+            if Task.isCancelled { lookup = nil }
+            else { phase = .failed }
+        }
+    }
+}
+
+struct LyricsView: View {
     @ObservedObject var audio: AudioLibrary
+    @ObservedObject var lyrics: PlayerLyrics
     let song: LocalSong
     let tint: Color
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var phase: Phase = .loading
-    @State private var attempt = 0
     @State private var following = true
 
     var body: some View {
@@ -32,7 +62,7 @@ struct LyricsView: View {
             }
             .padding(.horizontal, 4)
 
-            switch phase {
+            switch lyrics.phase(for: song) {
             case .loading:
                 ProgressView("Finding lyrics…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -48,7 +78,7 @@ struct LyricsView: View {
                 } description: {
                     Text("Check your connection and try again.")
                 } actions: {
-                    Button("Retry") { attempt += 1 }
+                    Button("Retry") { lyrics.retry() }
                         .buttonStyle(.bordered)
                 }
             case .available(let lyrics):
@@ -58,20 +88,6 @@ struct LyricsView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
             }
-        }
-        .task(id: Lookup(hasDuration: audio.duration > 0, attempt: attempt)) {
-            await loadLyrics(duration: audio.duration)
-        }
-    }
-
-    private func loadLyrics(duration: TimeInterval) async {
-        phase = .loading
-        do {
-            let lyrics = try await LyricsClient().lyrics(for: song, duration: duration)
-            try Task.checkCancellation()
-            phase = lyrics.map { .available($0) } ?? .unavailable
-        } catch {
-            if !Task.isCancelled { phase = .failed }
         }
     }
 
@@ -164,6 +180,76 @@ struct LyricsView: View {
     private func scroll(to id: Int?, in reader: ScrollViewProxy) {
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.4)) {
             if let id { reader.scrollTo(id, anchor: .center) }
+        }
+    }
+}
+
+struct PlayerLyricPreview: View {
+    let phase: PlayerLyrics.Phase
+    let time: Double
+    let tint: Color
+    let open: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Label("Lyrics", systemImage: "quote.bubble")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.caption2.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(.secondary)
+
+                switch phase {
+                case .loading:
+                    ProgressView("Finding lyrics…").font(.footnote)
+                case .unavailable:
+                    Text("No lyrics found").font(.subheadline)
+                case .failed:
+                    Text("Couldn’t load lyrics").font(.subheadline)
+                case .available(let lyrics):
+                    previewLines(lyrics)
+                }
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .playerGlass(cornerRadius: 23, interactive: true, tint: tint)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens full lyrics")
+    }
+
+    @ViewBuilder
+    private func previewLines(_ lyrics: SongLyrics) -> some View {
+        if lyrics.lines.isEmpty {
+            Text(verbatim: lyrics.plainText ?? "")
+                .font(.headline.weight(.bold))
+                .multilineTextAlignment(.leading)
+                .lineLimit(3)
+        } else {
+            let active = lyrics.activeLine(at: time)?.id
+            let lines = lyrics.lines.filter { !$0.text.isEmpty }
+            let start = lines.firstIndex { $0.id == active }
+                ?? lines.firstIndex { $0.start > time } ?? lines.startIndex
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(lines.dropFirst(start).prefix(3)) { line in
+                    let highlighted = line.id == active
+                    Text(verbatim: line.text)
+                        .font(highlighted ? .title3.weight(.heavy) : .headline.weight(.medium))
+                        .foregroundStyle(highlighted ? Color.primary : Color.secondary)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(highlighted ? 2 : 1)
+                        .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: active ?? -start - 1)
         }
     }
 }

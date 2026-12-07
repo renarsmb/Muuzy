@@ -1,3 +1,4 @@
+import AVKit
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -87,6 +88,7 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title) private var wordmarkSize = 39.0
     @StateObject private var audio = AudioLibrary()
+    @StateObject private var playerLyrics = PlayerLyrics()
     @StateObject private var mixStore = PlaylistMixStore()
     @StateObject private var themeStore = PlayerThemeStore()
     @AppStorage("muuzy.era") private var era: Era = .eighties
@@ -376,7 +378,9 @@ struct ContentView: View {
     }
 
     private var playerOverlay: some View {
-        VStack(spacing: 8) {
+        let lookup = PlayerLyrics.Lookup(songID: audio.selected?.id, hasDuration: audio.duration > 0,
+                                         attempt: playerLyrics.attempt)
+        return VStack(spacing: 8) {
             HStack {
                 Button {
                     showingPlayer = false
@@ -409,7 +413,7 @@ struct ContentView: View {
             .padding(.top, 16)
 
             if showingLyrics, let song = audio.selected {
-                LyricsView(audio: audio, song: song, tint: activeGlassTint)
+                LyricsView(audio: audio, lyrics: playerLyrics, song: song, tint: activeGlassTint)
                     .id(song.id)
                     .frame(maxWidth: 560, maxHeight: .infinity)
                     .padding(.horizontal, 22)
@@ -420,7 +424,7 @@ struct ContentView: View {
                     .padding(.horizontal, 22)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 12) {
                         if let custom = themeStore.activeTheme {
                             ThemeCanvas(theme: custom, audio: audio, artwork: AnyView(playerArtwork))
                         } else {
@@ -471,28 +475,25 @@ struct ContentView: View {
         .presentationContentInteraction(.resizes)
         .fullScreenCover(isPresented: $editingFromPlayer) { themeEditor }
         .sheet(isPresented: $showingQueue) { PlaybackQueueView(audio: audio) }
+        .task(id: lookup) {
+            await playerLyrics.load(lookup, song: audio.selected, duration: audio.duration)
+        }
     }
 
     private var playerPage: some View {
         Group {
             playerCover
-            VStack(alignment: .leading, spacing: 8) {
-                Text(audio.selected?.title ?? "Choose a song")
-                    .font(.system(.largeTitle, design: .rounded, weight: .black))
-                    .accessibilityAddTraits(.isHeader)
-                Text(audio.selected?.artist ?? "Import audio from your library.")
-                    .foregroundStyle(.secondary)
-                if let track = audio.selected?.catalogTrack {
-                    Text("\(track.album) · \(track.licenseLabel) · Internet Archive")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+            VStack(alignment: .leading, spacing: 4) {
                 if audio.buffering {
                     ProgressView("Buffering")
                         .font(.footnote)
                 }
-                if let name = audio.mixName, let position = audio.queuePosition {
-                    Text(audio.mixingInto.map { "Mixing into \($0)" }
-                         ?? "\(name) · \(position + 1) of \(audio.queueCount)")
+                if let incoming = audio.mixingInto {
+                    Text("Mixing into \(incoming)")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                } else if let name = audio.mixName, let position = audio.queuePosition {
+                    Text("\(name) · \(position + 1) of \(audio.queueCount)")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
@@ -522,7 +523,13 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
 
                 transportControls
-                    .padding(.top, 10)
+                    .padding(.top, 8)
+            }
+            if let song = audio.selected {
+                PlayerLyricPreview(phase: playerLyrics.phase(for: song), time: audio.time,
+                                   tint: lavender.opacity(0.13)) {
+                    showingLyrics = true
+                }
             }
         }
     }
@@ -561,10 +568,48 @@ struct ContentView: View {
                 .overlay {
                     CatalogArtwork(url: track.artworkURL)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 22))
+                .overlay(alignment: .bottom) {
+                    coverTitle
+                        .padding(.top, 50)
+                        .background(alignment: .bottom) {
+                            LinearGradient(colors: [.clear, .black.opacity(0.86)],
+                                           startPoint: .top, endPoint: .bottom)
+                        }
+                        .environment(\.colorScheme, .dark)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 23))
         } else {
-            deviceFace
+            VStack(spacing: 0) {
+                deviceFace
+                coverTitle
+            }
         }
+    }
+
+    private var coverTitle: some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(audio.selected?.title ?? "Choose a song")
+                    .font(.system(.largeTitle, design: .rounded, weight: .heavy))
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                Text(audio.selected?.artist ?? "Import audio from your library.")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let track = audio.selected?.catalogTrack {
+                    Text("\(track.album) · \(track.licenseLabel) · Internet Archive")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            PlayerRoutePicker()
+                .frame(width: 44, height: 44)
+                .playerGlass(cornerRadius: 22, interactive: true)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
     }
 
     @ViewBuilder
@@ -970,5 +1015,21 @@ struct ContentView: View {
     private func formattedTime(_ interval: TimeInterval) -> String {
         let seconds = Int(interval.rounded(.down))
         return "\(seconds / 60):\(String(format: "%02d", seconds % 60))"
+    }
+}
+
+
+private struct PlayerRoutePicker: UIViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.prioritizesVideoDevices = false
+        return view
+    }
+
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        view.tintColor = colorScheme == .dark ? .white : .black
+        view.activeTintColor = .systemPurple
     }
 }
