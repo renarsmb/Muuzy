@@ -521,7 +521,7 @@ final class AudioLibrary: ObservableObject {
             if let local = songs.first(where: { !$0.isDemo }) ?? songs.first, load(local) {
                 selectLocalContext(local, from: songs)
             } else {
-                selected = nil
+                self.selected = nil
                 time = 0
                 duration = 0
                 publishesNowPlaying = false
