@@ -10,6 +10,7 @@ final class PlayerLyrics: ObservableObject {
     struct Lookup: Hashable {
         let songID: LocalSong.ID?
         let hasDuration: Bool
+        let allowNetwork: Bool
         let attempt: Int
     }
 
@@ -28,7 +29,7 @@ final class PlayerLyrics: ObservableObject {
         lookup = key
         phase = .loading
         do {
-            let lyrics = try await LyricsClient().lyrics(for: song, duration: duration)
+            let lyrics = try await LyricsClient().lyrics(for: song, duration: duration, allowNetwork: key.allowNetwork)
             try Task.checkCancellation()
             guard lookup == key else { return }
             phase = lyrics.map { .available($0) } ?? .unavailable
@@ -70,6 +71,7 @@ struct LyricsView: View {
                 ContentUnavailableView(
                     "No lyrics found", systemImage: "quote.bubble",
                     description: Text(song.isDemo ? "Midnight Loop is an instrumental demo."
+                                      : audio.offlineMode ? "Lyrics aren’t saved on this iPhone for this song."
                                       : "LRCLIB couldn’t match this recording. Imported tracks match best with title and artist tags.")
                 )
             case .failed:

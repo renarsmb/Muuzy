@@ -130,13 +130,26 @@ struct OpenMusicCatalog {
         }
     }
 
-    func download(_ track: CatalogTrack) async throws -> URL {
-        let (source, response) = try await session.download(from: track.mediaURL)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            throw URLError(.badServerResponse)
+    func matchingTracks(in releases: [CatalogRelease], query: String) async -> [CatalogTrack] {
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        let tracksByRelease = await withTaskGroup(of: (Int, [CatalogTrack]).self) { group in
+            for (index, release) in releases.prefix(6).enumerated() {
+                group.addTask {
+                    let tracks = (try? await self.tracks(in: release)) ?? []
+                    let matching = tracks.filter { track in
+                        track.title.localizedStandardContains(query)
+                            || (!terms.isEmpty && terms.allSatisfy {
+                                "\(track.title) \(track.artist)".localizedStandardContains(String($0))
+                            })
+                    }
+                    return (index, matching)
+                }
+            }
+            var matches: [(Int, [CatalogTrack])] = []
+            for await match in group { matches.append(match) }
+            return matches
         }
-        try Task.checkCancellation()
-        return source
+        return Array(tracksByRelease.sorted { $0.0 < $1.0 }.flatMap { $0.1 }.prefix(12))
     }
 
     private func request<Value: Decodable>(_ url: URL) async throws -> Value {

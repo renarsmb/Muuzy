@@ -45,6 +45,14 @@ Muuzy plays full tracks from the Internet Archive’s Free Music Archive and Net
 
 This catalog focuses on independent and openly licensed releases. It does not include Spotify’s or Apple Music’s subscription catalogs. The demo and imported files are also available offline.
 
+### Offline listening and downloads
+
+Turn on **Profile and Settings → Offline Mode** to play only songs already saved on your iPhone. To download a catalog track, search and tap the download arrow next to a song. Muuzy uses the system’s background download session and shows a toast when saving succeeds or fails.
+
+For an audio file you can download from a website, open **Search → Download Browser**, visit the site, and start its download. Muuzy closes the browser when it detects a supported audio file. It uses the file’s title and artist tags when available, falls back to the filename, and attempts to save matching lyrics for offline use. Browser transfers depend on the site handing WebKit a downloadable audio file.
+
+Find new downloads in **Library → Downloads** and **Files → On My iPhone → Muuzy → Music**.
+
 ## Build from Windows
 
 Once the project and workflow are on GitHub, open **Actions → iOS Build** to see the result of the latest build. The workflow runs on a GitHub-hosted Mac for pull requests and pushes to `main`. You can also run it manually from the Actions tab after the workflow is on the default branch.

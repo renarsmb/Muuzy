@@ -54,8 +54,8 @@ struct ContentView: View {
         func includes(_ song: LocalSong) -> Bool {
             switch self {
             case .all: true
-            case .downloads: song.catalogTrack != nil
-            case .files: song.catalogTrack == nil && !song.isDemo
+            case .downloads: song.catalogTrack != nil || song.browserDownloadID != nil
+            case .files: song.catalogTrack == nil && song.browserDownloadID == nil && !song.isDemo
             }
         }
 
@@ -89,6 +89,7 @@ struct ContentView: View {
     @ScaledMetric(relativeTo: .title) private var wordmarkSize = 39.0
     @StateObject private var audio = AudioLibrary()
     @StateObject private var playerLyrics = PlayerLyrics()
+    @StateObject private var downloadBrowser = MusicDownloadBrowser()
     @StateObject private var mixStore = PlaylistMixStore()
     @StateObject private var themeStore = PlayerThemeStore()
     @AppStorage("muuzy.era") private var era: Era = .eighties
@@ -101,6 +102,7 @@ struct ContentView: View {
     @State private var showingPlayer = false
     @State private var showingLyrics = false
     @State private var showingQueue = false
+    @State private var showingDownloadBrowser = false
     @State private var editingFromPlayer = false
     @State private var searchQuery = ""
     @State private var libraryFilter: LibraryFilter = .all
@@ -149,6 +151,11 @@ struct ContentView: View {
         }
         .tabBarMinimizeBehavior(.never)
         .tint(isDark ? accent : ink)
+        .modifier(DownloadToast(audio: audio))
+        .onChange(of: downloadBrowser.downloadCount) { _, _ in showingDownloadBrowser = false }
+        .sheet(isPresented: $showingDownloadBrowser) {
+            MusicDownloadBrowserView(browser: downloadBrowser)
+        }
         .onChange(of: audio.selected?.id) { _, _ in seeking = false }
         .fullScreenCover(isPresented: $customization) { themeEditor }
         .sheet(isPresented: $showingPlayer, onDismiss: {
@@ -316,7 +323,7 @@ struct ContentView: View {
                 }
                 .pairedGlass(spacing: 8)
 
-                OpenCatalogView(audio: audio, query: "", popularPreview: true)
+                if !audio.offlineMode { OpenCatalogView(audio: audio, query: "", popularPreview: true) }
 
                 if !audio.availableRecents.isEmpty {
                     VStack(alignment: .leading, spacing: 9) {
@@ -379,7 +386,7 @@ struct ContentView: View {
 
     private var playerOverlay: some View {
         let lookup = PlayerLyrics.Lookup(songID: audio.selected?.id, hasDuration: audio.duration > 0,
-                                         attempt: playerLyrics.attempt)
+                                         allowNetwork: !audio.offlineMode, attempt: playerLyrics.attempt)
         return VStack(spacing: 8) {
             HStack {
                 Button {
@@ -802,20 +809,32 @@ struct ContentView: View {
             $0.title.localizedStandardContains(query) || $0.artist.localizedStandardContains(query)
         }
         return Group {
-            Text("Search")
-                .font(.title2.bold())
-                .accessibilityAddTraits(.isHeader)
+            HStack {
+                Text("Search")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Download Browser", systemImage: "safari") {
+                    let library = audio
+                    downloadBrowser.onDownload = { [weak library] url, name in
+                        library?.saveBrowserDownload(url, suggestedName: name)
+                    }
+                    downloadBrowser.onFailure = { [weak library] name in library?.reportBrowserDownloadFailure(name) }
+                    showingDownloadBrowser = true
+                }
+                .buttonStyle(PlayerGlassButtonStyle())
+            }
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                TextField("Artist, release, or genre", text: $searchQuery)
+                TextField("Song, artist, release, or genre", text: $searchQuery)
                     .submitLabel(.search)
             }
             .padding(13)
             .playerGlass(cornerRadius: 22)
 
-            if query.isEmpty {
+            if query.isEmpty, !audio.offlineMode {
                 genreGrid
             }
             if !query.isEmpty && !localMatches.isEmpty {
@@ -824,7 +843,7 @@ struct ContentView: View {
                     localSongRow(song, source: localMatches)
                 }
             }
-            OpenCatalogView(audio: audio, query: query)
+            if !audio.offlineMode || !query.isEmpty { OpenCatalogView(audio: audio, query: query) }
         }
     }
 
@@ -868,6 +887,11 @@ struct ContentView: View {
             Text("Profile and Settings")
                 .font(.title2.bold())
                 .accessibilityAddTraits(.isHeader)
+            Toggle(isOn: $audio.offlineMode) {
+                Label("Offline Mode", systemImage: "arrow.down.circle")
+            }
+            .padding(15)
+            .playerGlass(cornerRadius: 22)
             Button {
                 customization = true
             } label: {

@@ -8,9 +8,11 @@ struct LocalSong: Identifiable {
     let artist: String
     var isDemo = false
     var catalogTrack: CatalogTrack?
+    var browserDownloadID: UUID?
     var id: URL { url }
     var libraryKey: String {
         if let catalogTrack { return "catalog:" + catalogTrack.id }
+        if let browserDownloadID { return "browser:" + browserDownloadID.uuidString }
         return isDemo ? "demo:midnight-loop" : "file:" + url.lastPathComponent
     }
 }
@@ -41,6 +43,21 @@ final class AudioLibrary: ObservableObject {
     @Published private(set) var downloading: Set<String> = []
     @Published private(set) var recentTracks: [RecentTrack] = []
 
+    struct DownloadNotice: Identifiable {
+        let id = UUID()
+        let title: String
+        let succeeded: Bool
+    }
+
+    @Published private(set) var downloadNotice: DownloadNotice?
+    @Published var offlineMode = UserDefaults.standard.bool(forKey: "muuzy.offlineMode") {
+        didSet {
+            UserDefaults.standard.set(offlineMode, forKey: "muuzy.offlineMode")
+            if offlineMode { enforceOfflinePlayback() }
+            publishNowPlaying()
+        }
+    }
+
     private static let historyKey = "muuzy.recentTracks"
 
     @Published private(set) var mixName: String?
@@ -68,7 +85,10 @@ final class AudioLibrary: ObservableObject {
 
     var queuePosition: Int? { playbackQueue.index }
     var queueCount: Int { playbackQueue.entries.count }
-    var upNext: ArraySlice<PlaybackQueue.Entry> { playbackQueue.upcoming }
+    var upNext: [PlaybackQueue.Entry] {
+        playbackQueue.upcoming.filter { canPlay($0.song) }
+    }
+
 
     private struct Fade {
         let incoming: MixDeck
@@ -94,6 +114,9 @@ final class AudioLibrary: ObservableObject {
     private var streamObservers: Set<AnyCancellable> = []
     private var streamTimeObserver: Any?
     private var sessionObservers: Set<AnyCancellable> = []
+    private var downloadObserver: AnyCancellable?
+    private var finishedSinceLaunch: Set<String> = []
+
     private var failedEntries: Set<PlaybackQueue.Entry.ID> = []
     private var wantsPlayback = false
     private var interrupted = false
@@ -111,11 +134,12 @@ final class AudioLibrary: ObservableObject {
             load(first)
         }
         observeAudioSession()
+        observeDownloads()
     }
 
     var availableRecents: [RecentTrack] {
         let localKeys = Set(songs.map(\.libraryKey))
-        return recentTracks.filter { $0.catalogTrack != nil || localKeys.contains($0.id) }
+        return recentTracks.filter { localKeys.contains($0.id) || (!offlineMode && $0.catalogTrack != nil) }
     }
 
     func playRecent(_ recent: RecentTrack) {
@@ -154,40 +178,92 @@ final class AudioLibrary: ObservableObject {
     }
 
     private func downloadedSongs() throws -> [LocalSong] {
-        let folders = try FileManager.default.contentsOfDirectory(
-            at: downloadFolder(), includingPropertiesForKeys: nil, options: .skipsHiddenFiles
-        )
-        return folders.compactMap { folder in
-            guard let data = try? Data(contentsOf: folder.appending(path: "Track.json")),
-                  let track = try? JSONDecoder().decode(CatalogTrack.self, from: data) else { return nil }
-            let audio = folder.appending(component: "Audio." + track.mediaURL.pathExtension)
-            guard FileManager.default.fileExists(atPath: audio.path) else { return nil }
-            return LocalSong(url: audio, title: track.title, artist: track.artist, catalogTrack: track)
+        let roots = [try OfflineMusicFiles.folder(), try downloadFolder()]
+        var seen = Set<String>()
+        return roots.flatMap { root in
+            let folders = (try? FileManager.default.contentsOfDirectory(
+                at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
+            )) ?? []
+            return folders.compactMap { folder -> LocalSong? in
+                if let data = try? Data(contentsOf: folder.appending(path: "BrowserTrack.json")),
+                   let entry = try? JSONDecoder().decode(OfflineMusicFiles.BrowserTrack.self, from: data),
+                   entry.filename == (entry.filename as NSString).lastPathComponent {
+                    let song = entry.song(in: folder)
+                    return FileManager.default.fileExists(atPath: song.url.path) && seen.insert(song.libraryKey).inserted ? song : nil
+                }
+                guard let data = try? Data(contentsOf: folder.appending(path: "Track.json")),
+                      let track = try? JSONDecoder().decode(CatalogTrack.self, from: data) else { return nil }
+                let audio = folder.appending(component: "Audio." + track.mediaURL.pathExtension)
+                guard FileManager.default.fileExists(atPath: audio.path), seen.insert(track.id).inserted else { return nil }
+                return LocalSong(url: audio, title: track.title, artist: track.artist, catalogTrack: track)
+            }
         }
     }
 
     func isDownloaded(_ track: CatalogTrack) -> Bool {
-        songs.contains { $0.catalogTrack?.id == track.id }
+        localCatalogSong(track) != nil
     }
 
-    func keepOffline(_ track: CatalogTrack) async throws {
+    private func localCatalogSong(_ track: CatalogTrack) -> LocalSong? {
+        songs.first { $0.catalogTrack?.id == track.id && FileManager.default.fileExists(atPath: $0.url.path) }
+    }
+
+    func keepOffline(_ track: CatalogTrack) {
         guard !isDownloaded(track), downloading.insert(track.id).inserted else { return }
-        defer { downloading.remove(track.id) }
-        let source = try await OpenMusicCatalog().download(track)
-        let folder = try downloadFolder().appending(component: UUID().uuidString)
-        let staged = folder.deletingLastPathComponent().appending(component: "." + folder.lastPathComponent)
-        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: false)
-        do {
-            let audio = staged.appending(component: "Audio." + track.mediaURL.pathExtension)
-            try FileManager.default.moveItem(at: source, to: audio)
-            _ = try AVAudioFile(forReading: audio)
-            try JSONEncoder().encode(track).write(to: staged.appending(path: "Track.json"), options: .atomic)
-            try FileManager.default.moveItem(at: staged, to: folder)
-            reload()
-        } catch {
-            try? FileManager.default.removeItem(at: staged)
-            throw error
+        Task { [weak self] in
+            let active = await OfflineMusicDownloads.shared.activeTrackIDs()
+            guard let self, self.downloading.contains(track.id), !active.contains(track.id) else { return }
+            if self.isDownloaded(track) {
+                self.downloading.remove(track.id)
+                return
+            }
+            do {
+                try OfflineMusicDownloads.shared.start(track)
+            } catch {
+                self.downloadFinished(.init(track: track, succeeded: false))
+            }
         }
+    }
+
+    func dismissDownloadNotice(_ id: DownloadNotice.ID) {
+        if downloadNotice?.id == id { downloadNotice = nil }
+    }
+
+    private func observeDownloads() {
+        downloadObserver = NotificationCenter.default.publisher(for: OfflineMusicDownloads.didComplete)
+            .sink { [weak self] notification in
+                guard let result = notification.object as? OfflineMusicDownloads.Completion else { return }
+                self?.downloadFinished(result)
+            }
+        Task { [weak self] in
+            let active = await OfflineMusicDownloads.shared.activeTrackIDs()
+            guard let self else { return }
+            self.downloading.formUnion(active.subtracting(self.finishedSinceLaunch))
+        }
+    }
+
+    private func downloadFinished(_ result: OfflineMusicDownloads.Completion) {
+        finishedSinceLaunch.insert(result.track.id)
+        downloading.remove(result.track.id)
+        if result.succeeded { reload() }
+        downloadNotice = DownloadNotice(title: result.track.title, succeeded: result.succeeded)
+    }
+
+    func saveBrowserDownload(_ location: URL, suggestedName: String) {
+        Task {
+            do {
+                let (song, duration) = try await OfflineMusicFiles.saveBrowserFile(location, suggestedName: suggestedName)
+                reload()
+                downloadNotice = DownloadNotice(title: song.title, succeeded: true)
+                _ = try? await LyricsClient().lyrics(for: song, duration: duration)
+            } catch {
+                reportBrowserDownloadFailure(suggestedName)
+            }
+        }
+    }
+
+    func reportBrowserDownloadFailure(_ filename: String) {
+        downloadNotice = DownloadNotice(title: filename, succeeded: false)
     }
 
     private func reload() {
@@ -308,13 +384,43 @@ final class AudioLibrary: ObservableObject {
     }
 
     func catalogSong(_ track: CatalogTrack) -> LocalSong {
-        songs.first { $0.catalogTrack?.id == track.id }
+        localCatalogSong(track)
             ?? LocalSong(url: track.mediaURL, title: track.title, artist: track.artist, catalogTrack: track)
+    }
+
+    private func resolvedSong(_ song: LocalSong) -> LocalSong {
+        song.catalogTrack.map(catalogSong) ?? song
+    }
+
+    private func canPlay(_ song: LocalSong) -> Bool {
+        !offlineMode || resolvedSong(song).url.isFileURL
+    }
+
+    private func enforceOfflinePlayback() {
+        guard let stream = streamingPlayer, let selected else { return }
+        let wasPlaying = wantsPlayback
+        if let position = queuePosition, canPlay(selected) {
+            let elapsed = stream.currentTime().seconds
+            startEntry(at: position, playing: false)
+            seek(to: elapsed)
+            if wasPlaying { resumePlayback() }
+        } else if let next = nextIndex() {
+            resetOneTimeRepeat()
+            startEntry(at: next, playing: wasPlaying)
+        } else {
+            stopStream()
+            pausePlayback()
+            if let local = songs.first(where: { !$0.isDemo }) ?? songs.first {
+                selectLocalContext(local, from: songs)
+                load(local)
+            }
+        }
     }
 
     func playOpenTrack(_ track: CatalogTrack, queue: [CatalogTrack]) {
         let tracks = queue.isEmpty ? [track] : queue
-        guard let index = tracks.firstIndex(where: { $0.id == track.id }) else { return }
+        guard let index = tracks.firstIndex(where: { $0.id == track.id }),
+              !offlineMode || isDownloaded(track) else { return }
         clearMix()
         resetOneTimeRepeat()
         playbackQueue.setContext(tracks.map { .init(song: catalogSong($0)) }, at: index)
@@ -416,7 +522,11 @@ final class AudioLibrary: ObservableObject {
         var position: Int? = start
         while let index = position {
             let item = playbackQueue.entries[index]
-            let song = item.song.catalogTrack.map(catalogSong) ?? item.song
+            let song = resolvedSong(item.song)
+            if offlineMode, !song.url.isFileURL {
+                position = nextIndex(after: index)
+                continue
+            }
             if !song.url.isFileURL {
                 prepareStream(song)
             } else if load(song) {
@@ -618,7 +728,7 @@ final class AudioLibrary: ObservableObject {
             seek(to: 0)
             return
         }
-        guard let target = playbackQueue.position(after: offset, wraps: !isPreview && repeatMode == .playlist) else {
+        guard let target = nextIndex(offset: offset, skippingFailed: false) else {
             if offset < 0 { seek(to: 0) }
             return
         }
@@ -627,13 +737,14 @@ final class AudioLibrary: ObservableObject {
         startEntry(at: target, playing: wantsPlayback || !publishesNowPlaying)
     }
 
-    private func nextIndex(after index: Int? = nil) -> Int? {
+    private func nextIndex(after index: Int? = nil, offset: Int = 1, skippingFailed: Bool = true) -> Int? {
         let wraps = !isPreview && repeatMode == .playlist
-        var position = playbackQueue.position(after: 1, from: index, wraps: wraps)
+        var position = playbackQueue.position(after: offset, from: index, wraps: wraps)
         for _ in playbackQueue.entries {
             guard let candidate = position else { return nil }
-            if !failedEntries.contains(playbackQueue.entries[candidate].id) { return candidate }
-            position = playbackQueue.position(after: 1, from: candidate, wraps: wraps)
+            let entry = playbackQueue.entries[candidate]
+            if canPlay(entry.song), !skippingFailed || !failedEntries.contains(entry.id) { return candidate }
+            position = playbackQueue.position(after: offset, from: candidate, wraps: wraps)
         }
         return nil
     }
@@ -737,7 +848,7 @@ final class AudioLibrary: ObservableObject {
     }
 
     private func transition(from index: Int, to destination: Int) -> MixTransition? {
-        guard index != destination, playbackQueue.entries[destination].song.url.isFileURL else { return nil }
+        guard index != destination, resolvedSong(playbackQueue.entries[destination].song).url.isFileURL else { return nil }
         if activeMixID != nil, destination == index + 1 {
             let entries = playbackQueue.entries
             if entries[index].placement == nil, entries[destination].placement == nil {
@@ -787,7 +898,7 @@ final class AudioLibrary: ObservableObject {
     private func beginTransition(to index: Int, from outgoing: MixDeck, settings: MixTransition) {
         let entry = playbackQueue.entries[index]
         do {
-            let incoming = try makePlayer(for: entry.song)
+            let incoming = try makePlayer(for: resolvedSong(entry.song))
             incoming.rate = settings.tempoRate
             incoming.currentTime = min(settings.cuePoint, max(incoming.duration - 0.25, 0))
             let remaining = (outgoing.duration - settings.trimmedTail - outgoing.currentTime)
@@ -829,7 +940,7 @@ final class AudioLibrary: ObservableObject {
     private func promote(_ incoming: MixDeck, to index: Int) {
         incoming.volume = 1
         incoming.applyHighPass(nil)
-        replacePlayer(incoming, song: playbackQueue.entries[index].song)
+        replacePlayer(incoming, song: resolvedSong(playbackQueue.entries[index].song))
         playbackQueue.select(index)
         blockedFade = nil
         mixingInto = nil

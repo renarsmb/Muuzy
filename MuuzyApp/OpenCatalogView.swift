@@ -6,6 +6,7 @@ struct OpenCatalogView: View {
     var popularPreview = false
 
     @State private var releases: [CatalogRelease] = []
+    @State private var matches: [CatalogTrack] = []
     @State private var selected: CatalogRelease?
     @State private var loading = true
     @State private var failed = false
@@ -45,7 +46,34 @@ struct OpenCatalogView: View {
                     .padding(.bottom, 3)
                 }
             } else {
-                LazyVStack(spacing: 7) {
+                LazyVStack(alignment: .leading, spacing: 7) {
+                    if !matches.isEmpty {
+                        Text("Songs").font(.headline).accessibilityAddTraits(.isHeader)
+                        ForEach(matches) { track in
+                            HStack {
+                                Button {
+                                    audio.playOpenTrack(track, queue: matches)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(track.title).font(.subheadline.weight(.semibold))
+                                        Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 6)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(audio.offlineMode && !audio.isDownloaded(track))
+                                OfflineTrackButton(audio: audio, track: track)
+                                QueuePlacementMenu(title: track.title) {
+                                    audio.enqueue(audio.catalogSong(track), at: $0)
+                                }
+                                .disabled(audio.offlineMode && !audio.isDownloaded(track))
+                            }
+                            .padding(.leading, 9)
+                        }
+                        Text("Releases").font(.headline).accessibilityAddTraits(.isHeader)
+                    }
                     ForEach(releases) { album in
                         Button { selected = album } label: { releaseRow(album) }
                             .buttonStyle(.plain)
@@ -71,12 +99,17 @@ struct OpenCatalogView: View {
     private func findReleases() async {
         loading = true
         failed = false
+        matches = []
         do {
             if !query.isEmpty { try await Task.sleep(for: .milliseconds(350)) }
             let matches = try await OpenMusicCatalog().releases(matching: query)
             try Task.checkCancellation()
             releases = matches
             loading = false
+            if !popularPreview, !query.isEmpty {
+                let found = await OpenMusicCatalog().matchingTracks(in: matches, query: query)
+                if !Task.isCancelled { self.matches = found }
+            }
         } catch {
             if !Task.isCancelled {
                 loading = false
@@ -132,7 +165,6 @@ private struct CatalogReleaseView: View {
     @State private var loading = true
     @State private var failed = false
     @State private var reload = 0
-    @State private var downloadError: String?
 
     var body: some View {
         NavigationStack {
@@ -150,7 +182,7 @@ private struct CatalogReleaseView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    if let first = tracks.first {
+                    if let first = tracks.first(where: { !audio.offlineMode || audio.isDownloaded($0) }) {
                         Button { onPlay(first, tracks) } label: {
                             Label("Play Release", systemImage: "play.fill")
                         }
@@ -185,29 +217,12 @@ private struct CatalogReleaseView: View {
                                     .frame(minHeight: 44)
                                 }
                                 .buttonStyle(.borderless)
-                                if audio.downloading.contains(track.id) {
-                                    ProgressView().accessibilityLabel("Downloading \(track.title)")
-                                } else if audio.isDownloaded(track) {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(.secondary)
-                                        .accessibilityLabel("Available offline")
-                                } else {
-                                    Button {
-                                        Task {
-                                            do { try await audio.keepOffline(track) }
-                                            catch { downloadError = error.localizedDescription }
-                                        }
-                                    } label: {
-                                        Image(systemName: "arrow.down.circle")
-                                            .font(.title3)
-                                            .frame(width: 44, height: 44)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .accessibilityLabel("Keep \(track.title) offline")
-                                }
+                                .disabled(audio.offlineMode && !audio.isDownloaded(track))
+                                OfflineTrackButton(audio: audio, track: track)
                                 QueuePlacementMenu(title: track.title) {
                                     audio.enqueue(audio.catalogSong(track), at: $0)
                                 }
+                                .disabled(audio.offlineMode && !audio.isDownloaded(track))
                             }
                         }
                     }
@@ -233,12 +248,32 @@ private struct CatalogReleaseView: View {
                 }
             }
         }
-        .alert("Download failed", isPresented: Binding(
-            get: { downloadError != nil }, set: { if !$0 { downloadError = nil } }
-        )) {
-            Button("OK", role: .cancel) { downloadError = nil }
-        } message: { Text(downloadError ?? "") }
+        .modifier(DownloadToast(audio: audio))
     }
+}
+
+private struct OfflineTrackButton: View {
+    @ObservedObject var audio: AudioLibrary
+    let track: CatalogTrack
+
+    var body: some View {
+        if audio.isDownloaded(track) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 44)
+                .accessibilityLabel("Available offline")
+        } else {
+            Button { audio.keepOffline(track) } label: {
+                Image(systemName: "arrow.down.circle")
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.borderless)
+            .disabled(audio.downloading.contains(track.id))
+            .accessibilityLabel("Save \(track.title) offline")
+        }
+    }
+
 }
 
 struct CatalogArtwork: View {
