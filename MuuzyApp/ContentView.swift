@@ -1,0 +1,1138 @@
+import AVKit
+import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+private enum PlayerControl: String, CaseIterable, Identifiable {
+    case previous, playback, next
+
+    var id: String { rawValue }
+
+    func symbol(playing: Bool) -> String {
+        switch self {
+        case .previous: "backward.end.fill"
+        case .playback: playing ? "pause.fill" : "play.fill"
+        case .next: "forward.end.fill"
+        }
+    }
+
+    func label(playing: Bool) -> String {
+        switch self {
+        case .previous: "Previous song"
+        case .playback: playing ? "Pause" : "Play"
+        case .next: "Next song"
+        }
+    }
+}
+
+struct ContentView: View {
+    private enum Page: String, CaseIterable, Identifiable {
+        case home = "Home"
+        case library = "Library"
+        case search = "Search"
+        case profile = "Profile and Settings"
+
+        var id: Self { self }
+
+        func symbol(selected: Bool) -> String {
+            switch self {
+            case .home: selected ? "house.fill" : "house"
+            case .library: selected ? "square.stack.fill" : "square.stack"
+            case .search: "magnifyingglass"
+            case .profile: selected ? "person.crop.circle.fill" : "person.crop.circle"
+            }
+        }
+    }
+
+    private enum LibraryFilter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case downloads = "Downloads"
+        case files = "Files"
+
+        var id: Self { self }
+
+        func includes(_ song: LocalSong) -> Bool {
+            switch self {
+            case .all: true
+            case .downloads: song.catalogTrack != nil || song.browserDownloadID != nil
+            case .files: song.catalogTrack == nil && song.browserDownloadID == nil
+            }
+        }
+
+        var emptyMessage: String {
+            switch self {
+            case .all: "Import audio or download a track from Search."
+            case .downloads: "Download tracks from Search to listen offline."
+            case .files: "Import songs from the Files app."
+            }
+        }
+    }
+
+    private struct BrowseGenre: Identifiable {
+        let title: String
+        let symbol: String
+        let tint: Color
+        var id: String { title }
+    }
+
+    private let genres = [
+        BrowseGenre(title: "Electronic", symbol: "waveform.path", tint: Color(red: 0.27, green: 0.28, blue: 0.68)),
+        BrowseGenre(title: "Jazz", symbol: "music.note", tint: Color(red: 0.48, green: 0.20, blue: 0.36)),
+        BrowseGenre(title: "Hip Hop", symbol: "mic.fill", tint: Color(red: 0.40, green: 0.31, blue: 0.15)),
+        BrowseGenre(title: "Rock", symbol: "guitars.fill", tint: Color(red: 0.48, green: 0.21, blue: 0.23)),
+        BrowseGenre(title: "Classical", symbol: "pianokeys", tint: Color(red: 0.20, green: 0.33, blue: 0.49)),
+        BrowseGenre(title: "Ambient", symbol: "sparkles", tint: Color(red: 0.14, green: 0.39, blue: 0.37))
+    ]
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .title) private var wordmarkHeight = 39.0
+    @StateObject private var audio = AudioLibrary()
+    @StateObject private var playerLyrics = PlayerLyrics()
+    @StateObject private var downloadBrowser = MusicDownloadBrowser()
+    @StateObject private var mixStore = PlaylistMixStore()
+    @StateObject private var themeStore = PlayerThemeStore()
+    @AppStorage("muuzy.era") private var era: Era = .eighties
+    @AppStorage("muuzy.year") private var storedYear = 0
+    @AppStorage("muuzy.theme") private var themeOverride = 0
+    @AppStorage("muuzy.accent") private var accentName = "Era"
+    @AppStorage("muuzy.controls") private var controlOrder = "previous,playback,next"
+    @State private var page: Page = .home
+    @State private var showingTimeMachine = false
+    @State private var showingPlayer = false
+    @State private var showingLyrics = false
+    @State private var showingQueue = false
+    @State private var showingSongManagement = false
+    @State private var showingSpotDL = false
+    @State private var editingLyrics: LocalSong?
+    @State private var showingDownloadBrowser = false
+    @State private var editingFromPlayer = false
+    @State private var searchQuery = ""
+    @State private var libraryFilter: LibraryFilter = .all
+    @State private var customization = false
+    @State private var showingEraSettings = false
+    @State private var importing = false
+    @State private var showingMixes = false
+    @State private var seeking = false
+    @State private var seekPosition: Double = 0
+
+    private struct Accent {
+        let name: String
+        let color: Color
+    }
+
+    private let accents: [Accent] = [
+        Accent(name: "Lime", color: Color(red: 0.83, green: 1, blue: 0.40)),
+        Accent(name: "Ice", color: Color(red: 0.46, green: 0.87, blue: 1)),
+        Accent(name: "Coral", color: Color(red: 1, green: 0.54, blue: 0.64)),
+        Accent(name: "Amber", color: Color(red: 1, green: 0.70, blue: 0.34))
+    ]
+    private var theme: Era { Era(rawValue: themeOverride) ?? era }
+    private var accent: Color { accents.first { $0.name == accentName }?.color ?? theme.accent }
+    private let ink = Color(red: 0.13, green: 0.10, blue: 0.22)
+    private let paper = Color(red: 1, green: 0.97, blue: 0.89)
+    private let lavender = Color(red: 0.81, green: 0.72, blue: 1)
+    private let pink = Color(red: 1, green: 0.69, blue: 0.79)
+    private var isDark: Bool { colorScheme == .dark }
+    private var activeGlassTint: Color {
+        accent.opacity(isDark ? 0.35 : 0.28)
+    }
+    private var year: Int? { era.years.contains(storedYear) ? storedYear : nil }
+    private var controls: [PlayerControl] {
+        let saved = controlOrder.split(separator: ",").compactMap { PlayerControl(rawValue: String($0)) }
+        return Set(saved).count == PlayerControl.allCases.count && saved.count == PlayerControl.allCases.count
+            ? saved : PlayerControl.allCases
+    }
+
+    var body: some View {
+        TabView(selection: $page) {
+            ForEach(Page.allCases) { item in
+                Tab(value: item) {
+                    tabPage(item)
+                } label: {
+                    Image(systemName: item.symbol(selected: page == item))
+                        .accessibilityLabel(Text(item.rawValue))
+                }
+            }
+        }
+        .tabBarMinimizeBehavior(.never)
+        .tint(isDark ? accent : ink)
+        .modifier(DownloadToast(audio: audio))
+        .onChange(of: downloadBrowser.downloadCount) { _, _ in showingDownloadBrowser = false }
+        .sheet(isPresented: $showingDownloadBrowser) {
+            MusicDownloadBrowserView(browser: downloadBrowser)
+                .modifier(DownloadToast(audio: audio))
+        }
+        .onChange(of: audio.selected?.id) { _, _ in seeking = false }
+        .fullScreenCover(isPresented: $customization) { themeEditor }
+        .sheet(isPresented: $showingPlayer, onDismiss: {
+            seeking = false
+            showingLyrics = false
+        }) { playerOverlay }
+        .sheet(isPresented: $showingSongManagement) { ManageSongsView(audio: audio) }
+        .sheet(isPresented: $showingSpotDL) { SpotDLView(audio: audio) }
+        .sheet(isPresented: $showingEraSettings) { eraSettings }
+        .sheet(isPresented: $showingMixes) {
+            PlaylistMixView(store: mixStore, audio: audio) { showingMixes = false }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) {
+            switch $0 {
+            case .success(let urls): audio.importAudio(urls)
+            case .failure(let error): audio.error = error.localizedDescription
+            }
+        }
+        .alert("Audio Error", isPresented: Binding(
+            get: { audio.error != nil },
+            set: { if !$0 { audio.error = nil } }
+        )) {
+            Button("OK", role: .cancel) { audio.error = nil }
+        } message: {
+            Text(audio.error ?? "")
+        }
+    }
+
+    private var pageBackground: some View {
+        PlayerGlassBackdrop(accent: accent)
+    }
+
+    private var header: some View {
+        HStack {
+            Image("MuuzyWordmark")
+                .resizable()
+                .scaledToFit()
+                .frame(height: min(wordmarkHeight, 56))
+                .accessibilityLabel("Muuzy")
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            Button {
+                customization = true
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 46, height: 46)
+                    .playerGlass(cornerRadius: 23, interactive: true, tint: lavender.opacity(0.20))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Customize Player")
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 8)
+    }
+
+    private var nowPlayingPill: some View {
+        HStack(spacing: 10) {
+            Button {
+                showingPlayer = true
+            } label: {
+                HStack(spacing: 9) {
+                    Group {
+                        if let song = audio.selected {
+                            SongArtwork(song: song, online: false) {
+                                Image(systemName: "music.note").font(.footnote.weight(.semibold))
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .background(accent.opacity(0.30))
+                            }
+                        } else {
+                            Image(systemName: "music.note").font(.footnote.weight(.semibold))
+                        }
+                    }
+                    .frame(width: 34, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(audio.selected?.title ?? "Now Playing")
+                            .font(.subheadline.weight(.bold))
+                            .lineLimit(1)
+                        if let artist = audio.selected?.artist {
+                            Text(artist)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the full player")
+            Button {
+                audio.togglePlayback()
+            } label: {
+                Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 17, weight: .bold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(audio.isPlaying ? "Pause" : "Play")
+            .disabled(audio.selected == nil)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 4)
+        .playerGlass(cornerRadius: 26, tint: lavender.opacity(0.13))
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 16).onEnded { drag in
+                if Self.opensPlayer(for: drag.translation) { showingPlayer = true }
+            }
+        )
+        .frame(maxWidth: 560)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 7)
+    }
+
+    private func tabPage(_ item: Page) -> some View {
+        VStack(spacing: 0) {
+            header
+            switch item {
+            case .library:
+                library
+            case .search:
+                search
+            case .home, .profile:
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        if item == .home { home } else { profile }
+                    }
+                    .frame(maxWidth: 560)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity)
+                }
+                .id(item == .home && showingTimeMachine ? "Time Machine" : item.rawValue)
+                .scrollDismissesKeyboard(.interactively)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if item != .profile { nowPlayingPill }
+        }
+        .background { pageBackground.ignoresSafeArea() }
+    }
+
+    private static func opensPlayer(for translation: CGSize) -> Bool {
+        translation.height <= -28 && -translation.height > abs(translation.width)
+    }
+
+    private var home: some View {
+        Group {
+            if showingTimeMachine {
+                Button {
+                    showingTimeMachine = false
+                } label: {
+                    Label("Home", systemImage: "chevron.left")
+                        .font(.subheadline.weight(.bold))
+                }
+                .buttonStyle(PlayerGlassButtonStyle())
+                timeMachine
+            } else {
+                HStack(spacing: 10) {
+                    discoveryShortcut("Time Machine", symbol: "clock.arrow.circlepath", color: lavender) {
+                        showingTimeMachine = true
+                    }
+                    discoveryShortcut("Playlist Mix", symbol: "waveform.path", color: pink) {
+                        showingMixes = true
+                    }
+                }
+                .pairedGlass(spacing: 8)
+
+                if !audio.offlineMode {
+                    SpotifyFeatures()
+                    OpenCatalogView(audio: audio, query: "", popularPreview: true)
+                }
+
+                if !audio.availableRecents.isEmpty {
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text("Recently played")
+                            .font(.system(.title2, design: .rounded, weight: .black))
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(audio.availableRecents.prefix(5)) { track in
+                            Button {
+                                audio.playRecent(track)
+                            } label: {
+                                songRow(track.title, detail: track.artist, icon: "play.fill")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                Button("Explore more music", systemImage: "magnifyingglass") {
+                    searchQuery = ""
+                    page = .search
+                }
+                .buttonStyle(PlayerGlassButtonStyle())
+            }
+        }
+    }
+
+    private func discoveryShortcut(_ title: String, symbol: String, color: Color,
+                                   action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(ink)
+                    .frame(width: 35, height: 35)
+                    .background(color, in: RoundedRectangle(cornerRadius: 9))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+            }
+            .padding(7)
+            .frame(maxWidth: .infinity, minHeight: 49, alignment: .leading)
+            .contentShape(Rectangle())
+            .playerGlass(cornerRadius: 16, interactive: true, tint: color.opacity(0.13))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var themeEditor: some View {
+        ThemeEditor(store: themeStore, audio: audio, artwork: AnyView(playerArtwork),
+                    controls: controls.map { control in
+                        switch control {
+                        case .previous: .previous
+                        case .playback: .playPause
+                        case .next: .next
+                        }
+                    })
+    }
+
+    private var playerOverlay: some View {
+        let lookup = PlayerLyrics.Lookup(songID: audio.selected?.id, hasDuration: audio.duration > 0,
+                                         allowNetwork: !audio.offlineMode, attempt: playerLyrics.attempt,
+                                         revision: audio.lyricsRevision)
+        return VStack(spacing: 8) {
+            HStack {
+                Button {
+                    showingPlayer = false
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.subheadline.weight(.bold))
+                        .frame(width: 44, height: 44)
+                        .playerGlass(cornerRadius: 22, interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Now Playing")
+                Spacer()
+                Text("Now Playing")
+                    .font(.system(.headline, design: .rounded, weight: .black))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button {
+                    editingFromPlayer = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.subheadline.weight(.bold))
+                        .frame(width: 44, height: 44)
+                        .playerGlass(cornerRadius: 22, interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Customize Player")
+            }
+            .pairedGlass()
+            .padding(.horizontal, 22)
+            .padding(.top, 16)
+
+            if showingLyrics, let song = audio.selected {
+                Button("Edit Lyrics", systemImage: "square.and.pencil") { editingLyrics = song }
+                    .buttonStyle(PlayerGlassButtonStyle())
+                LyricsView(audio: audio, lyrics: playerLyrics, song: song, tint: activeGlassTint)
+                    .id(song.id)
+                    .frame(maxWidth: 560, maxHeight: .infinity)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity)
+
+                transportControls
+                    .padding(.horizontal, 22)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let custom = themeStore.activeTheme {
+                            ThemeCanvas(theme: custom, audio: audio, artwork: AnyView(playerArtwork))
+                        } else {
+                            playerPage
+                        }
+                    }
+                    .frame(maxWidth: 560)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+
+            HStack(spacing: 12) {
+                Menu {
+                    Picker("Repeat", selection: $audio.repeatMode) {
+                        ForEach(RepeatMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                } label: {
+                    Image(systemName: audio.repeatMode.symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .playerGlass(cornerRadius: 22, interactive: true,
+                                     tint: audio.repeatMode == .off ? nil : activeGlassTint)
+                }
+                .accessibilityLabel("Repeat")
+                .accessibilityValue(audio.repeatMode.rawValue)
+
+                Button(showingLyrics ? "Player" : "Lyrics",
+                       systemImage: showingLyrics ? "music.note" : "quote.bubble") {
+                    showingLyrics.toggle()
+                }
+                .buttonStyle(PlayerGlassButtonStyle(tint: showingLyrics ? activeGlassTint : nil))
+                .disabled(audio.selected == nil)
+
+                Button("Queue", systemImage: "list.bullet") { showingQueue = true }
+                    .buttonStyle(PlayerGlassButtonStyle())
+            }
+            .pairedGlass(spacing: 6)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+        }
+        .background { pageBackground.ignoresSafeArea() }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationContentInteraction(.resizes)
+        .fullScreenCover(isPresented: $editingFromPlayer) { themeEditor }
+        .sheet(isPresented: $showingQueue) {
+            PlaybackQueueView(audio: audio, tint: lavender)
+        }
+        .sheet(item: $editingLyrics) { song in
+            NavigationStack {
+                LyricsTimingEditor(audio: audio, song: song)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Done") { editingLyrics = nil } }
+                    }
+            }
+        }
+        .task(id: lookup) {
+            await playerLyrics.load(lookup, song: audio.selected, duration: audio.duration)
+        }
+    }
+
+    private var playerPage: some View {
+        Group {
+            playerCover
+                .overlay(alignment: .topTrailing) { coverBufferingIndicator }
+            VStack(alignment: .leading, spacing: 4) {
+                if let incoming = audio.mixingInto {
+                    Text("Mixing into \(incoming)")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                } else if let name = audio.mixName, let position = audio.queuePosition {
+                    Text("\(name) · \(position + 1) of \(audio.queueCount)")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: Binding(
+                    get: { seeking ? seekPosition : audio.time },
+                    set: {
+                        seekPosition = $0
+                        if !seeking { audio.seek(to: $0) }
+                    }
+                ), in: 0...max(audio.duration, 0.01)) { editing in
+                    if editing {
+                        seekPosition = audio.time
+                        seeking = true
+                    } else {
+                        audio.seek(to: seekPosition)
+                        seeking = false
+                    }
+                }
+                .accessibilityLabel("Playback position")
+                .disabled(audio.duration <= 0)
+                HStack {
+                    Text(formattedTime(seeking ? seekPosition : audio.time))
+                    Spacer()
+                    Text(formattedTime(audio.duration))
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+
+                transportControls
+                    .padding(.top, 8)
+            }
+            if let song = audio.selected {
+                PlayerLyricPreview(phase: playerLyrics.phase(for: song), time: audio.time,
+                                   tint: lavender.opacity(0.13)) {
+                    showingLyrics = true
+                }
+            }
+        }
+    }
+
+    private var transportControls: some View {
+        HStack(spacing: 20) {
+            ForEach(controls) { control in
+                Button {
+                    switch control {
+                    case .previous: audio.step(by: -1)
+                    case .playback: audio.togglePlayback()
+                    case .next: audio.step(by: 1)
+                    }
+                } label: {
+                    Image(systemName: control.symbol(playing: audio.isPlaying))
+                        .font(.system(size: control == .playback ? 27 : 21, weight: .semibold))
+                        .frame(width: control == .playback ? 68 : 51,
+                               height: control == .playback ? 68 : 51)
+                        .playerGlass(cornerRadius: 34, interactive: true,
+                                     tint: control == .playback ? activeGlassTint : nil)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(control.label(playing: audio.isPlaying))
+                .disabled(audio.selected == nil)
+            }
+        }
+        .pairedGlass(spacing: 8)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private var playerCover: some View {
+        if let song = audio.selected {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    SongArtwork(song: song, online: !audio.offlineMode) {
+                        if let track = song.catalogTrack, !audio.offlineMode {
+                            CatalogArtwork(url: track.artworkURL)
+                        } else {
+                            deviceFace
+                        }
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    coverTitle
+                        .padding(.top, 50)
+                        .background(alignment: .bottom) {
+                            LinearGradient(colors: [.clear, .black.opacity(0.86)],
+                                           startPoint: .top, endPoint: .bottom)
+                        }
+                        .environment(\.colorScheme, .dark)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 23))
+        } else {
+            VStack(spacing: 0) {
+                deviceFace
+                coverTitle
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var coverBufferingIndicator: some View {
+        if audio.buffering {
+            ProgressView()
+                .accessibilityLabel("Buffering")
+                .tint(.white)
+                .frame(width: 42, height: 42)
+                .playerGlass(cornerRadius: 21, tint: .black.opacity(0.35))
+                .padding(12)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var coverTitle: some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(audio.selected?.title ?? "Choose a song")
+                    .font(.system(.largeTitle, design: .rounded, weight: .heavy))
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                Text(audio.selected?.artist ?? "Import audio from your library.")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let track = audio.selected?.catalogTrack {
+                    Text("\(track.album) · \(track.licenseLabel) · Internet Archive")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            PlayerRoutePicker()
+                .frame(width: 44, height: 44)
+                .playerGlass(cornerRadius: 22, interactive: true)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+    }
+
+    private var playerArtwork: some View {
+        Group {
+            if let song = audio.selected {
+                SongArtwork(song: song, online: !audio.offlineMode) { deviceFace }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 228)
+                    .clipShape(RoundedRectangle(cornerRadius: 27))
+            } else {
+                deviceFace
+            }
+        }
+        .overlay(alignment: .topTrailing) { coverBufferingIndicator }
+    }
+
+    private var deviceFace: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(theme.name)
+                    .font(.system(.title2, design: .rounded, weight: .black))
+                Spacer(minLength: 0)
+                Text(theme == era ? (year.map { String($0) } ?? era.decade) : theme.decade)
+                    .font(.system(.caption, design: .monospaced, weight: .bold))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(accent.opacity(0.19), in: Capsule())
+            }
+            ZStack {
+                RoundedRectangle(cornerRadius: 25)
+                    .fill(LinearGradient(colors: [ink, Color(red: 0.13, green: 0.20, blue: 0.37)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                if theme == .eighties {
+                    cassetteWindow
+                } else {
+                    Image(systemName: theme.symbol)
+                        .font(.system(size: 93, weight: .bold))
+                        .rotationEffect(.degrees(-11))
+                        .foregroundStyle(accent)
+                        .shadow(color: pink, radius: 0, x: 4, y: 5)
+                }
+                Image(systemName: "sparkle")
+                    .font(.system(size: 26, weight: .heavy))
+                    .foregroundStyle(pink)
+                    .rotationEffect(.degrees(12))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(12)
+                Image(systemName: "music.note")
+                    .font(.system(size: 20, weight: .heavy))
+                    .rotationEffect(.degrees(-15))
+                    .foregroundStyle(lavender)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(13)
+            }
+            .frame(height: 154)
+            .accessibilityHidden(true)
+        }
+        .padding(15)
+        .playerGlass(cornerRadius: 30, tint: activeGlassTint)
+    }
+
+    private var cassetteWindow: some View {
+        HStack(spacing: 18) {
+            cassetteReel
+            RoundedRectangle(cornerRadius: 4)
+                .fill(ink)
+                .frame(width: 26, height: 12)
+            cassetteReel
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 16)
+        .background {
+            RoundedRectangle(cornerRadius: 24).fill(lavender)
+                .shadow(color: pink, radius: 0, x: 4, y: 5)
+        }
+        .rotationEffect(.degrees(-6))
+    }
+
+    private var cassetteReel: some View {
+        ZStack {
+            Circle().fill(paper)
+            Circle().strokeBorder(ink, lineWidth: 2)
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 29, weight: .medium))
+                .foregroundStyle(ink)
+                .rotationEffect(.degrees(reduceMotion ? 0 : audio.time * 50))
+                .animation(.linear(duration: 0.2), value: audio.time)
+        }
+        .frame(width: 52, height: 52)
+    }
+
+    private var timeMachine: some View {
+        let tracks = EraTrack.picks.filter { track in
+            year.map { track.year == $0 } ?? era.years.contains(track.year)
+        }
+        return Group {
+            TimeMachineScene(yearLabel: year.map { String($0) } ?? era.decade, track: tracks.first,
+                             onSelect: searchForEraTrack)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    ForEach(Era.allCases) { entry in
+                        Button {
+                            era = entry
+                            storedYear = 0
+                            themeOverride = 0
+                        } label: {
+                            Text(entry.decade)
+                                .font(.system(.subheadline, design: .rounded, weight: .bold))
+                                .padding(.horizontal, 13)
+                                .frame(minHeight: 44)
+                                .playerGlass(cornerRadius: 22, interactive: true,
+                                             tint: era == entry ? entry.accent.opacity(0.33) : nil)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(era == entry ? .isSelected : [])
+                    }
+                }
+                .pairedGlass(spacing: 7)
+                .padding(.vertical, 2)
+            }
+            Picker("Year", selection: Binding(
+                get: { year ?? 0 },
+                set: { storedYear = $0; themeOverride = 0 }
+            )) {
+                Text("Whole decade").tag(0)
+                ForEach(Array(era.years), id: \.self) { year in
+                    Text(String(year)).tag(year)
+                }
+            }
+            if tracks.count > 1 {
+                Text(year.map { "More from \($0)" } ?? "More from the \(era.decade)")
+                    .font(.system(.title2, design: .rounded, weight: .black))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(tracks.dropFirst(), content: eraTrackRow)
+            } else if tracks.isEmpty {
+                Text("No curated picks for this year yet. Try the whole decade to see more.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var library: some View {
+        let filtered = audio.songs.filter(libraryFilter.includes)
+        return List {
+            Group {
+                HStack {
+                    Text("Your Library")
+                        .font(.system(.title2, design: .rounded, weight: .black))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button {
+                        importing = true
+                    } label: {
+                        Label("Import Audio", systemImage: "plus")
+                    }
+                    .buttonStyle(PlayerGlassButtonStyle(tint: lavender.opacity(0.16)))
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(LibraryFilter.allCases) { filter in
+                            Button(filter.rawValue) { libraryFilter = filter }
+                                .buttonStyle(PlayerGlassButtonStyle(tint: libraryFilter == filter ? activeGlassTint : nil))
+                                .accessibilityAddTraits(libraryFilter == filter ? .isSelected : [])
+                        }
+                    }
+                    .pairedGlass(spacing: 5)
+                    .padding(.vertical, 2)
+                }
+
+                discoveryShortcut("Playlist Mix", symbol: "waveform.path", color: pink) {
+                    showingMixes = true
+                }
+
+                if filtered.isEmpty {
+                    Text(libraryFilter.emptyMessage).foregroundStyle(.secondary)
+                } else {
+                    ForEach(filtered) { song in
+                        localSongRow(song, source: filtered)
+                            .modifier(SongSwipeActions(audio: audio, song: song))
+                    }
+                }
+            }
+            .listRowInsets(EdgeInsets(top: 4, leading: 22, bottom: 4, trailing: 22))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+        .modifier(LibraryListStyle())
+    }
+
+    private var search: some View {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let localMatches = audio.songs.filter {
+            $0.title.localizedStandardContains(query) || $0.artist.localizedStandardContains(query)
+        }
+        return List {
+            Group {
+                HStack {
+                    Text("Search")
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Download Browser", systemImage: "safari") {
+                        let library = audio
+                        downloadBrowser.onDownload = { [weak library] url, name, finished in
+                            if let library {
+                                library.saveBrowserDownload(url, suggestedName: name, finished: finished)
+                            } else {
+                                try? FileManager.default.removeItem(at: url)
+                                finished()
+                            }
+                        }
+                        downloadBrowser.onFailure = { [weak library] name in library?.reportBrowserDownloadFailure(name) }
+                        showingDownloadBrowser = true
+                    }
+                    .buttonStyle(PlayerGlassButtonStyle())
+                }
+                Button("Offline Downloader V2", systemImage: "arrow.down.circle") {
+                    showingSpotDL = true
+                }
+                .buttonStyle(PlayerGlassButtonStyle())
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    TextField("Song, artist, release, or genre", text: $searchQuery)
+                        .submitLabel(.search)
+                }
+                .padding(13)
+                .playerGlass(cornerRadius: 22)
+
+                if query.isEmpty, !audio.offlineMode {
+                    genreGrid
+                }
+                if !query.isEmpty && !localMatches.isEmpty {
+                    Text("From your library").font(.headline).accessibilityAddTraits(.isHeader)
+                    ForEach(localMatches) { song in
+                        localSongRow(song, source: localMatches)
+                            .modifier(SongSwipeActions(audio: audio, song: song))
+                    }
+                }
+                if !audio.offlineMode || !query.isEmpty { OpenCatalogView(audio: audio, query: query) }
+            }
+            .listRowInsets(EdgeInsets(top: 4, leading: 22, bottom: 4, trailing: 22))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+        .modifier(LibraryListStyle())
+    }
+
+    private var genreGrid: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text("Browse by genre")
+                .font(.system(.title2, design: .rounded, weight: .black))
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 10)], spacing: 10) {
+                ForEach(genres) { genre in
+                    Button {
+                        searchQuery = genre.title
+                    } label: {
+                        ZStack(alignment: .bottomTrailing) {
+                            LinearGradient(colors: [genre.tint, genre.tint.opacity(0.72)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                            Image(systemName: genre.symbol)
+                                .font(.system(size: 46, weight: .bold))
+                                .rotationEffect(.degrees(-15))
+                                .foregroundStyle(.white.opacity(0.22))
+                                .offset(x: 4, y: 7)
+                                .accessibilityHidden(true)
+                            Text(genre.title)
+                                .font(.subheadline.weight(.heavy))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                .padding(12)
+                        }
+                        .frame(minHeight: 74)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Searches the free catalog")
+                }
+            }
+        }
+    }
+
+    private var profile: some View {
+        Group {
+            Text("Profile and Settings")
+                .font(.title2.bold())
+                .accessibilityAddTraits(.isHeader)
+            Toggle(isOn: $audio.offlineMode) {
+                Label("Offline Mode", systemImage: "arrow.down.circle")
+            }
+            .padding(15)
+            .playerGlass(cornerRadius: 22)
+            Button {
+                customization = true
+            } label: {
+                HStack {
+                    Label("Customize Player", systemImage: "slider.horizontal.3")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .padding(15)
+                .playerGlass(cornerRadius: 22, interactive: true)
+            }
+            .buttonStyle(.plain)
+            Button("Manage Songs", systemImage: "music.note.list") { showingSongManagement = true }
+                .buttonStyle(PlayerGlassButtonStyle())
+            Button("Offline Downloader V2", systemImage: "arrow.down.circle") { showingSpotDL = true }
+                .buttonStyle(PlayerGlassButtonStyle())
+            Button("Era appearance", systemImage: "paintpalette") { showingEraSettings = true }
+                .buttonStyle(PlayerGlassButtonStyle())
+        }
+    }
+
+    private func localSongRow(_ song: LocalSong, source: [LocalSong]) -> some View {
+        HStack(spacing: 0) {
+            localSongButton(song, source: source)
+            QueuePlacementMenu(title: song.title) { audio.enqueue(song, at: $0) }
+        }
+    }
+
+    private func localSongButton(_ song: LocalSong, source: [LocalSong]) -> some View {
+        Button {
+            audio.play(song, in: source)
+        } label: {
+            HStack(spacing: 11) {
+                SongArtwork(song: song, online: false) {
+                    Image(systemName: "music.note").font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(lavender.opacity(0.25))
+                }
+                .frame(width: 43, height: 43)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                if audio.selected?.id == song.id && audio.isPlaying {
+                    Image(systemName: "waveform")
+                        .accessibilityLabel("Playing")
+                } else {
+                    Image(systemName: "play.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func searchForEraTrack(_ track: EraTrack) {
+        searchQuery = "\(track.title) \(track.artist)"
+        page = .search
+    }
+
+    private func eraTrackRow(_ track: EraTrack) -> some View {
+        Button {
+            searchForEraTrack(track)
+        } label: {
+            songRow(track.title, detail: "\(track.artist) · \(track.year)", icon: "magnifyingglass")
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Searches for the track in Muuzy")
+    }
+
+    private func songRow(_ title: String, detail: String, icon: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "music.note")
+                .foregroundStyle(.primary)
+                .frame(width: 43, height: 43)
+                .background(lavender.opacity(0.27), in: RoundedRectangle(cornerRadius: 13))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: icon)
+                .foregroundStyle(isDark ? accent : ink)
+                .accessibilityHidden(true)
+        }
+        .padding(11)
+        .playerGlass(cornerRadius: 22, interactive: true)
+    }
+
+    private var eraSettings: some View {
+        NavigationStack {
+            List {
+                Section("Appearance") {
+                    Picker("Player theme", selection: $themeOverride) {
+                        Text("Follow Time Machine").tag(0)
+                        ForEach(Era.allCases) { era in
+                            Text(era.name).tag(era.rawValue)
+                        }
+                    }
+                    Picker("Accent", selection: $accentName) {
+                        Text("Match theme").tag("Era")
+                        ForEach(accents, id: \.name) { entry in
+                            Text(entry.name).tag(entry.name)
+                        }
+                    }
+                }
+                Section("Drag to reorder player controls") {
+                    ForEach(controls) { control in
+                        Label(control.label(playing: false), systemImage: control.symbol(playing: false))
+                    }
+                    .onMove { from, to in
+                        var updated = controls
+                        updated.move(fromOffsets: from, toOffset: to)
+                        controlOrder = updated.map(\.rawValue).joined(separator: ",")
+                    }
+                }
+                Button("Reset customization") {
+                    themeOverride = 0
+                    accentName = "Era"
+                    controlOrder = PlayerControl.allCases.map(\.rawValue).joined(separator: ",")
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .glassListBackground()
+            .navigationTitle("Era Appearance")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showingEraSettings = false }
+                }
+            }
+        }
+    }
+
+    private func formattedTime(_ interval: TimeInterval) -> String {
+        let seconds = Int(interval.rounded(.down))
+        return "\(seconds / 60):\(String(format: "%02d", seconds % 60))"
+    }
+}
+
+
+private struct PlayerRoutePicker: UIViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.prioritizesVideoDevices = false
+        return view
+    }
+
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        view.tintColor = colorScheme == .dark ? .white : .black
+        view.activeTintColor = .systemPurple
+    }
+}
+
+
+private struct LibraryListStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .listRowSpacing(4)
+    }
+}

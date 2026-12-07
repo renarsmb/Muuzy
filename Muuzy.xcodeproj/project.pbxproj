@@ -1,0 +1,251 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+
+/* Begin PBXBuildFile section */
+        A00000000000000000000001 /* MuuzyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000001; };
+        A00000000000000000000002 /* AudioLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000002; };
+        A00000000000000000000003 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000003; };
+        A00000000000000000000004 /* Era.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000004; };
+        A00000000000000000000005 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000005; };
+        A00000000000000000000007 /* PlaylistMix.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000008; };
+        A00000000000000000000008 /* MixAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000009; };
+        A00000000000000000000009 /* PlaylistMixView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000A; };
+        A0000000000000000000000A /* MixDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000B; };
+        A0000000000000000000000B /* TimeMachineScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000C; };
+        A0000000000000000000000C /* PlayerTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000D; };
+        A0000000000000000000000D /* ThemeCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000E; };
+        A0000000000000000000000E /* ThemeEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000F; };
+        A0000000000000000000000F /* OpenMusicCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000010; };
+        A00000000000000000000010 /* OpenCatalogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000011; };
+        A00000000000000000000011 /* PlayerGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000012; };
+        A00000000000000000000012 /* Lyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000013; };
+        A00000000000000000000013 /* LyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000014; };
+        A00000000000000000000014 /* PlaybackQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000015; };
+        A00000000000000000000015 /* SystemNowPlaying.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000016; };
+        A00000000000000000000016 /* PlaybackQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000017; };
+        A00000000000000000000017 /* OfflineMusic.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000018; };
+        A00000000000000000000018 /* MusicDownloadBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000019; };
+        A00000000000000000000019 /* SongArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001A; };
+        A0000000000000000000001A /* SongManagement.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001B; };
+        A0000000000000000000001B /* SpotifyFeatures.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001C; };
+        A0000000000000000000001C /* SpotDL.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001D; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+        B00000000000000000000001 /* MuuzyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MuuzyApp.swift; sourceTree = "<group>"; };
+        B00000000000000000000002 /* AudioLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioLibrary.swift; sourceTree = "<group>"; };
+        B00000000000000000000003 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+        B00000000000000000000004 /* Era.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Era.swift; sourceTree = "<group>"; };
+        B00000000000000000000005 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+        B00000000000000000000007 /* Muuzy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Muuzy.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        B00000000000000000000008 /* PlaylistMix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistMix.swift; sourceTree = "<group>"; };
+        B00000000000000000000009 /* MixAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixAnalysis.swift; sourceTree = "<group>"; };
+        B0000000000000000000000A /* PlaylistMixView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistMixView.swift; sourceTree = "<group>"; };
+        B0000000000000000000000B /* MixDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixDeck.swift; sourceTree = "<group>"; };
+        B0000000000000000000000C /* TimeMachineScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeMachineScene.swift; sourceTree = "<group>"; };
+        B0000000000000000000000D /* PlayerTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerTheme.swift; sourceTree = "<group>"; };
+        B0000000000000000000000E /* ThemeCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeCanvas.swift; sourceTree = "<group>"; };
+        B0000000000000000000000F /* ThemeEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeEditor.swift; sourceTree = "<group>"; };
+        B00000000000000000000010 /* OpenMusicCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenMusicCatalog.swift; sourceTree = "<group>"; };
+        B00000000000000000000011 /* OpenCatalogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenCatalogView.swift; sourceTree = "<group>"; };
+        B00000000000000000000012 /* PlayerGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerGlass.swift; sourceTree = "<group>"; };
+        B00000000000000000000013 /* Lyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lyrics.swift; sourceTree = "<group>"; };
+        B00000000000000000000014 /* LyricsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsView.swift; sourceTree = "<group>"; };
+        B00000000000000000000015 /* PlaybackQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackQueue.swift; sourceTree = "<group>"; };
+        B00000000000000000000016 /* SystemNowPlaying.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemNowPlaying.swift; sourceTree = "<group>"; };
+        B00000000000000000000017 /* PlaybackQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackQueueView.swift; sourceTree = "<group>"; };
+        B00000000000000000000018 /* OfflineMusic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineMusic.swift; sourceTree = "<group>"; };
+        B00000000000000000000019 /* MusicDownloadBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicDownloadBrowser.swift; sourceTree = "<group>"; };
+        B0000000000000000000001A /* SongArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongArtwork.swift; sourceTree = "<group>"; };
+        B0000000000000000000001B /* SongManagement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongManagement.swift; sourceTree = "<group>"; };
+        B0000000000000000000001C /* SpotifyFeatures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyFeatures.swift; sourceTree = "<group>"; };
+        B0000000000000000000001D /* SpotDL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotDL.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+        C00000000000000000000001 = {
+            isa = PBXGroup;
+            children = (C00000000000000000000002, C00000000000000000000003);
+            sourceTree = "<group>";
+        };
+        C00000000000000000000002 /* MuuzyApp */ = {
+            isa = PBXGroup;
+            children = (
+                B00000000000000000000001,
+                B00000000000000000000002,
+                B00000000000000000000003,
+                B00000000000000000000004,
+                B00000000000000000000005,
+                B00000000000000000000013,
+                B00000000000000000000014,
+                B00000000000000000000015,
+                B00000000000000000000016,
+                B0000000000000000000001A,
+                B0000000000000000000001B,
+                B0000000000000000000001C,
+                B0000000000000000000001D,
+                B00000000000000000000019,
+                B00000000000000000000018,
+                B00000000000000000000017,
+                B00000000000000000000012,
+                B00000000000000000000011,
+                B00000000000000000000010,
+                B0000000000000000000000F,
+                B0000000000000000000000E,
+                B0000000000000000000000D,
+                B0000000000000000000000C,
+                B0000000000000000000000B,
+                B0000000000000000000000A,
+                B00000000000000000000009,
+                B00000000000000000000008,
+            );
+            path = MuuzyApp;
+            sourceTree = "<group>";
+        };
+        C00000000000000000000003 /* Products */ = {
+            isa = PBXGroup;
+            children = (B00000000000000000000007);
+            name = Products;
+            sourceTree = "<group>";
+        };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+        D00000000000000000000001 /* Muuzy */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = F00000000000000000000002;
+            buildPhases = (E00000000000000000000001, E00000000000000000000002, E00000000000000000000003);
+            buildRules = ();
+            dependencies = ();
+            name = Muuzy;
+            productName = Muuzy;
+            productReference = B00000000000000000000007;
+            productType = "com.apple.product-type.application";
+        };
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+        D00000000000000000000002 /* Project object */ = {
+            isa = PBXProject;
+            attributes = {LastUpgradeCheck = 1600; };
+            buildConfigurationList = F00000000000000000000001;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, Base);
+            mainGroup = C00000000000000000000001;
+            productRefGroup = C00000000000000000000003;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (D00000000000000000000001);
+        };
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+        E00000000000000000000001 /* Sources */ = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000B, A0000000000000000000000C, A0000000000000000000000D, A0000000000000000000000E, A0000000000000000000000F, A00000000000000000000010, A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, A00000000000000000000014, A00000000000000000000015, A00000000000000000000016, A00000000000000000000017, A00000000000000000000018, A00000000000000000000019, A0000000000000000000001A, A0000000000000000000001B, A0000000000000000000001C, A00000000000000000000004);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXFrameworksBuildPhase section */
+        E00000000000000000000002 /* Frameworks */ = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+        E00000000000000000000003 /* Resources */ = {
+            isa = PBXResourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A00000000000000000000005);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+        F00000000000000000000003 /* Debug project */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+                SDKROOT = iphoneos;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+                SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+                SWIFT_VERSION = 5.0;
+            };
+            name = Debug;
+        };
+        F00000000000000000000004 /* Release project */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+                SDKROOT = iphoneos;
+                SWIFT_COMPILATION_MODE = wholemodule;
+                SWIFT_VERSION = 5.0;
+            };
+            name = Release;
+        };
+        F00000000000000000000005 /* Debug target */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 1;
+                GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_FILE = MuuzyApp/Info.plist;
+                INFOPLIST_KEY_CFBundleDisplayName = Muuzy;
+                INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+                MARKETING_VERSION = 0.1.0;
+                PRODUCT_BUNDLE_IDENTIFIER = com.renarsmb.Muuzy;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                TARGETED_DEVICE_FAMILY = 1;
+            };
+            name = Debug;
+        };
+        F00000000000000000000006 /* Release target */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 1;
+                GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_FILE = MuuzyApp/Info.plist;
+                INFOPLIST_KEY_CFBundleDisplayName = Muuzy;
+                INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+                MARKETING_VERSION = 0.1.0;
+                PRODUCT_BUNDLE_IDENTIFIER = com.renarsmb.Muuzy;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                TARGETED_DEVICE_FAMILY = 1;
+            };
+            name = Release;
+        };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+        F00000000000000000000001 /* Project configurations */ = {
+            isa = XCConfigurationList;
+            buildConfigurations = (F00000000000000000000003, F00000000000000000000004);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        F00000000000000000000002 /* Target configurations */ = {
+            isa = XCConfigurationList;
+            buildConfigurations = (F00000000000000000000005, F00000000000000000000006);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+/* End XCConfigurationList section */
+    };
+    rootObject = D00000000000000000000002;
+}

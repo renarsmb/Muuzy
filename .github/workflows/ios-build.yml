@@ -1,0 +1,114 @@
+name: iOS Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      package_ipa:
+        description: Build an unsigned IPA for a physical iPhone
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build for iPhone Simulator
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out Muuzy
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 26
+        run: |
+          for xcode in /Applications/Xcode_26*.app; do
+            if [[ -d "$xcode/Contents/Developer" ]]; then
+              echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "Xcode 26 is required for native Liquid Glass." >&2
+          exit 1
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build Muuzy
+        run: |
+          xcodebuild build \
+            -project Muuzy.xcodeproj \
+            -scheme Muuzy \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/MuuzyBuild" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Verify media configuration
+        run: |
+          app="$RUNNER_TEMP/MuuzyBuild/Build/Products/Debug-iphonesimulator/Muuzy.app"
+          test ! -e "$app/Midnight Loop.m4a"
+          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes:0' "$app/Info.plist" | grep -Fx audio
+
+  package-ipa:
+    name: Package unsigned iPhone IPA
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.package_ipa) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out Muuzy
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 26
+        run: |
+          for xcode in /Applications/Xcode_26*.app; do
+            if [[ -d "$xcode/Contents/Developer" ]]; then
+              echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "Xcode 26 is required for native Liquid Glass." >&2
+          exit 1
+
+      - name: Build for a physical iPhone
+        run: |
+          xcodebuild build \
+            -project Muuzy.xcodeproj \
+            -scheme Muuzy \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/MuuzyDeviceBuild" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package the IPA
+        run: |
+          app="$RUNNER_TEMP/MuuzyDeviceBuild/Build/Products/Release-iphoneos/Muuzy.app"
+          test -f "$app/Info.plist"
+          test -x "$app/Muuzy"
+
+          staging="$(mktemp -d "$RUNNER_TEMP/muuzy-ipa.XXXXXX")"
+          mkdir "$staging/Payload"
+          cp -R "$app" "$staging/Payload/"
+          cd "$staging"
+          zip -q -r -y "$RUNNER_TEMP/Muuzy-unsigned.ipa" Payload
+          unzip -tq "$RUNNER_TEMP/Muuzy-unsigned.ipa"
+
+      - name: Upload the unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Muuzy-unsigned-IPA
+          path: ${{ runner.temp }}/Muuzy-unsigned.ipa
+          if-no-files-found: error
