@@ -353,11 +353,18 @@ final class AudioLibrary: ObservableObject {
                 showDownloadNotice(.init(title: "Companion connection", succeeded: false))
                 return
             }
-            for song in batch {
-                do {
-                    try OfflineMusicDownloads.shared.start(SpotDLJob(server: server, clientID: clientID, song: song))
-                } catch {
-                    downloadFinished(.init(trackID: song.id, title: song.name, succeeded: false))
+            let jobs = batch.map { SpotDLJob(server: server, clientID: clientID, song: $0) }
+            for start in stride(from: 0, to: jobs.count, by: 250) {
+                let transfers = Array(jobs[start..<min(start + 250, jobs.count)])
+                // Older companions still accept downloads without the Commit page.
+                try? await server.register(transfers, clientID: clientID)
+                for job in transfers {
+                    do {
+                        try OfflineMusicDownloads.shared.start(job)
+                    } catch {
+                        OfflineMusicDownloads.shared.report(job, installed: false)
+                        downloadFinished(.init(trackID: job.song.id, title: job.song.name, succeeded: false))
+                    }
                 }
             }
         }

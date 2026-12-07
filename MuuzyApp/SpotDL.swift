@@ -6,6 +6,7 @@ struct SpotDLSong: Codable, Identifiable {
     let name: String
     let artist: String
     let albumName: String?
+    let coverURL: URL?
     let url: URL
 
     var id: String { "spotdl:" + url.lastPathComponent }
@@ -13,6 +14,7 @@ struct SpotDLSong: Codable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case name, artist, url
         case albumName = "album_name"
+        case coverURL = "cover_url"
     }
 }
 
@@ -20,6 +22,8 @@ struct SpotDLJob: Codable {
     let server: SpotDLConnection
     let clientID: String
     let song: SpotDLSong
+
+    var transferID: String { "\(clientID)_\(song.url.lastPathComponent)" }
 }
 
 struct SpotDLConnection: Codable {
@@ -98,12 +102,35 @@ struct SpotDLConnection: Codable {
         _ = try await perform(request("api/connect", items: [.init(name: "client_id", value: clientID)]))
     }
 
+    func register(_ jobs: [SpotDLJob], clientID: String) async throws {
+        struct Row: Encodable {
+            let id: String
+            let title: String
+            let artist: String
+            let cover: URL?
+        }
+        var request = try request("transfers", method: "POST", items: [.init(name: "client_id", value: clientID)])
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(jobs.map {
+            Row(id: $0.transferID, title: $0.song.name, artist: $0.song.artist, cover: $0.song.coverURL)
+        })
+        _ = try await perform(request)
+    }
+
+    func receipt(for job: SpotDLJob, installed: Bool) throws -> URLRequest {
+        try request("transfers/receipt", method: "POST", items: [
+            .init(name: "client_id", value: job.clientID), .init(name: "transfer_id", value: job.transferID),
+            .init(name: "result", value: installed ? "installed" : "failed")
+        ])
+    }
+
     func prepare(_ job: SpotDLJob) throws -> URLRequest {
         guard let url = Self.spotifyURL(job.song.url.absoluteString, kinds: ["track"]) else {
             throw Failure("Invalid Spotify track link.")
         }
         return try request("api/download/url", method: "POST", items: [
-            .init(name: "client_id", value: job.clientID), .init(name: "url", value: url.absoluteString)
+            .init(name: "client_id", value: job.clientID), .init(name: "url", value: url.absoluteString),
+            .init(name: "transfer_id", value: job.transferID)
         ])
     }
 

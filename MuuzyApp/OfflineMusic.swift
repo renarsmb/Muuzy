@@ -116,18 +116,20 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
         case catalog(CatalogTrack)
         case convert(SpotDLJob)
         case fetch(SpotDLJob, String)
+        case receipt(SpotDLJob, Bool, Int)
 
-        var trackID: String {
+        var trackID: String? {
             switch self {
             case .catalog(let track): track.id
             case .convert(let job), .fetch(let job, _): job.song.id
+            case .receipt: nil
             }
         }
 
         var title: String {
             switch self {
             case .catalog(let track): track.title
-            case .convert(let job), .fetch(let job, _): job.song.name
+            case .convert(let job), .fetch(let job, _), .receipt(let job, _, _): job.song.name
             }
         }
     }
@@ -173,6 +175,11 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
         try start(.convert(job), request: job.server.prepare(job))
     }
 
+    func report(_ job: SpotDLJob, installed: Bool, attempt: Int = 0) {
+        guard let request = try? job.server.receipt(for: job, installed: installed) else { return }
+        try? start(.receipt(job, installed, attempt), request: request)
+    }
+
     private func start(_ job: Job, request: URLRequest) throws {
         let metadata = try JSONEncoder().encode(job).base64EncodedString()
         let task = session.downloadTask(with: request)
@@ -196,6 +203,8 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
                 let media = try request.server.file(path, clientID: request.clientID)
                 try start(.fetch(request, extensionName), request: media)
                 return
+            case .receipt:
+                return
             case .fetch(let request, let extensionName):
                 _ = try OfflineMusicFiles.saveDownloadedFile(location, extension: extensionName, title: request.song.name,
                                                              artist: request.song.artist, album: request.song.albumName,
@@ -209,7 +218,11 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard error != nil, let job = job(for: task) else { return }
-        finish(job, succeeded: false)
+        if case .receipt(let transfer, let installed, let attempt) = job {
+            if attempt < 2 { report(transfer, installed: installed, attempt: attempt + 1) }
+        } else {
+            finish(job, succeeded: false)
+        }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
@@ -227,7 +240,14 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
     }
 
     private func finish(_ job: Job, succeeded: Bool) {
-        let result = Completion(trackID: job.trackID, title: job.title, succeeded: succeeded)
+        guard let trackID = job.trackID else { return }
+        switch job {
+        case .convert(let transfer), .fetch(let transfer, _):
+            report(transfer, installed: succeeded)
+        case .catalog, .receipt:
+            break
+        }
+        let result = Completion(trackID: trackID, title: job.title, succeeded: succeeded)
         storeCompletions(Array((savedCompletions + [result]).suffix(100)))
         NotificationCenter.default.post(name: Self.didComplete, object: result)
     }
