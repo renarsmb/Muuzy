@@ -128,6 +128,13 @@ class Dashboard:
         root.configure(bg=BACKGROUND)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure("Commit.Vertical.TScrollbar", troughcolor=BACKGROUND, background="#3b455d",
+                        bordercolor=BACKGROUND, arrowcolor=MUTED, lightcolor="#3b455d",
+                        darkcolor="#3b455d")
+        style.map("Commit.Vertical.TScrollbar", background=[("active", "#56678b")])
+
         self.title_font = font.Font(family="Segoe UI", size=22, weight="bold")
         self.song_font = font.Font(family="Segoe UI", size=11, weight="bold")
         self.artist_font = font.Font(family="Segoe UI", size=10)
@@ -206,16 +213,24 @@ class Dashboard:
         viewport = tk.Frame(self.commit, bg=BACKGROUND)
         viewport.pack(fill="both", expand=True, padx=(27, 15), pady=(0, 14))
         self.cards = tk.Canvas(viewport, bg=BACKGROUND, highlightthickness=0, bd=0)
-        scrollbar = ttk.Scrollbar(viewport, orient="vertical", command=self.cards.yview)
-        scrollbar.pack(side="right", fill="y")
+        self.scrollbar = ttk.Scrollbar(viewport, orient="vertical", command=self.cards.yview,
+                                       style="Commit.Vertical.TScrollbar")
         self.cards.pack(side="left", fill="both", expand=True)
-        self.cards.configure(yscrollcommand=scrollbar.set)
+        self.cards.configure(yscrollcommand=self.update_scrollbar)
         self.cards.bind("<Configure>", lambda _: self.request_draw())
         self.cards.bind("<MouseWheel>", lambda event: self.cards.yview_scroll(
             -max(1, abs(event.delta) // 120) if event.delta > 0 else max(1, abs(event.delta) // 120), "units"))
         for button, amount in ((4, -1), (5, 1)):
             self.cards.bind(f"<Button-{button}>", lambda _, value=amount: self.cards.yview_scroll(value, "units"))
         self.choose_filter("All")
+
+    def update_scrollbar(self, first, last):
+        self.scrollbar.set(first, last)
+        if float(first) <= 0 and float(last) >= 1:
+            if self.scrollbar.winfo_manager():
+                self.scrollbar.pack_forget()
+        elif not self.scrollbar.winfo_manager():
+            self.scrollbar.pack(side="right", fill="y", before=self.cards)
 
     def build_pair(self):
         form = tk.Frame(self.pair, bg=BACKGROUND)
