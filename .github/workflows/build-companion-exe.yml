@@ -1,12 +1,12 @@
 name: Build the Muuzy Windows executable
 on:
   push:
-    branches: [muuzy/build-companion-exe]
+    branches: [muuzy/windows-download-fallback]
 permissions:
   contents: write
 jobs:
   package:
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
@@ -28,4 +28,8 @@ jobs:
       - name: Transfer the executable
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload --clobber companion-windows-download-e93d286 dist/Muuzy-Companion.exe --repo "$env:GITHUB_REPOSITORY"
+        run: |
+          $names = gh release view companion-windows-download-e93d286 --repo "$env:GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+          if ($names -notcontains "Muuzy-Companion.exe") {
+            gh release upload companion-windows-download-e93d286 dist/Muuzy-Companion.exe --repo "$env:GITHUB_REPOSITORY"
+          }
