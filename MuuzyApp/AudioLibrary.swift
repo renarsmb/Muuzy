@@ -45,16 +45,34 @@ final class AudioLibrary: ObservableObject {
 
     @Published private(set) var mixName: String?
     @Published private(set) var mixingInto: String?
-    @Published private(set) var queuePosition: Int?
-    @Published private(set) var queueCount = 0
-
-    private struct QueueItem {
-        let song: LocalSong
-        let transition: MixTransition
+    @Published private var playbackQueue = PlaybackQueue()
+    @Published var repeatMode = RepeatMode(rawValue: UserDefaults.standard.string(forKey: "muuzy.repeat") ?? "") ?? .off {
+        didSet {
+            // Repeat Once is armed for the current song only.
+            UserDefaults.standard.set(repeatMode == .once ? RepeatMode.off.rawValue : repeatMode.rawValue,
+                                      forKey: "muuzy.repeat")
+            if repeatMode == .once || repeatMode == .song { cancelFade() }
+            publishNowPlaying()
+        }
     }
+    @Published var autoMix = UserDefaults.standard.bool(forKey: "muuzy.autoMix") {
+        didSet {
+            UserDefaults.standard.set(autoMix, forKey: "muuzy.autoMix")
+            if autoMix, player?.isPlaying == true { startMixTicker() }
+            if !autoMix, activeMixID == nil {
+                cancelFade()
+                mixTicker = nil
+            }
+        }
+    }
+
+    var queuePosition: Int? { playbackQueue.index }
+    var queueCount: Int { playbackQueue.entries.count }
+    var upNext: ArraySlice<PlaybackQueue.Entry> { playbackQueue.upcoming }
 
     private struct Fade {
         let incoming: MixDeck
+        let destination: Int
         let beganAt: Double
         let duration: Double
         let curve: MixCurve
@@ -63,16 +81,24 @@ final class AudioLibrary: ObservableObject {
 
     private let engine = AVAudioEngine()
     private var player: MixDeck?
-    private var queue: [QueueItem] = []
     private var fade: Fade?
+    private var blockedFade: PlaybackQueue.Entry.ID?
     private var mixTicker: AnyCancellable?
+    private var progressTicker: AnyCancellable?
     private var activeMixID: UUID?
+    private var mixTransitions: [PlaylistMix.Pair: MixTransition] = [:]
+    private var queueBeforePreview: PlaybackQueue?
     private var isPreview = false
     private var previewStop: Double?
     private var streamingPlayer: AVPlayer?
-    private var streamCompletion: AnyCancellable?
-    private var onlineQueue: [CatalogTrack] = []
-    private var onlinePosition = 0
+    private var streamObservers: Set<AnyCancellable> = []
+    private var streamTimeObserver: Any?
+    private var sessionObservers: Set<AnyCancellable> = []
+    private var failedEntries: Set<PlaybackQueue.Entry.ID> = []
+    private var wantsPlayback = false
+    private var interrupted = false
+    private var publishesNowPlaying = false
+    private lazy var systemPlayer = SystemNowPlaying(audio: self)
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.historyKey),
@@ -81,8 +107,10 @@ final class AudioLibrary: ObservableObject {
         }
         reload()
         if let first = songs.first {
+            selectLocalContext(first, from: songs)
             load(first)
         }
+        observeAudioSession()
     }
 
     var availableRecents: [RecentTrack] {
@@ -195,7 +223,11 @@ final class AudioLibrary: ObservableObject {
         }
         reload()
         if selected == nil, let first = songs.first {
+            selectLocalContext(first, from: songs)
             load(first)
+        } else if let selected, selected.url.isFileURL, activeMixID == nil, !wantsPlayback,
+                  !publishesNowPlaying {
+            selectLocalContext(selected, from: songs)
         }
         if !failures.isEmpty {
             error = failures.joined(separator: "\n")
@@ -253,260 +285,480 @@ final class AudioLibrary: ObservableObject {
         isPlaying = newPlayer.isPlaying
     }
 
-    func play(_ song: LocalSong) {
-        if streamingPlayer != nil || queuePosition != nil || selected?.id != song.id {
-            guard load(song) else { return }
+    private func selectLocalContext(_ song: LocalSong, from source: [LocalSong]) {
+        let list = song.isDemo ? source : source.filter { !$0.isDemo }
+        let entries = list.map { PlaybackQueue.Entry(song: $0) }
+        if let start = list.firstIndex(where: { $0.id == song.id }) {
+            playbackQueue.setContext(entries, at: start)
+        } else {
+            playbackQueue.setContext([.init(song: song)], at: 0)
         }
-        stopStream()
+    }
+
+    func play(_ song: LocalSong, in source: [LocalSong]? = nil) {
+        if selected?.id == song.id, activeMixID == nil, !isPreview, source == nil {
+            resumePlayback()
+            return
+        }
         clearMix()
-        start()
+        resetOneTimeRepeat()
+        selectLocalContext(song, from: source ?? songs)
+        failedEntries.removeAll()
+        if let index = playbackQueue.index { startEntry(at: index, playing: true) }
+    }
+
+    func catalogSong(_ track: CatalogTrack) -> LocalSong {
+        songs.first { $0.catalogTrack?.id == track.id }
+            ?? LocalSong(url: track.mediaURL, title: track.title, artist: track.artist, catalogTrack: track)
     }
 
     func playOpenTrack(_ track: CatalogTrack, queue: [CatalogTrack]) {
         let tracks = queue.isEmpty ? [track] : queue
         guard let index = tracks.firstIndex(where: { $0.id == track.id }) else { return }
-        do {
-            try activateAudioSession()
-        } catch {
-            self.error = error.localizedDescription
-            return
-        }
-
-        stopStream()
         clearMix()
-        player?.disconnect()
-        player = nil
-        engine.stop()
-        onlineQueue = tracks
-        onlinePosition = index
-
-        let item = AVPlayerItem(url: track.mediaURL)
-        let stream = AVPlayer(playerItem: item)
-        streamingPlayer = stream
-        selected = LocalSong(url: track.mediaURL, title: track.title, artist: track.artist, catalogTrack: track)
-        duration = 0
-        time = 0
-        isPlaying = true
-        buffering = true
-        streamCompletion = NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self, self.streamingPlayer?.currentItem === item else { return }
-                if self.onlineQueue.indices.contains(self.onlinePosition + 1) {
-                    self.playOpenTrack(self.onlineQueue[self.onlinePosition + 1], queue: self.onlineQueue)
-                } else {
-                    self.isPlaying = false
-                    self.buffering = false
-                    self.time = self.duration
-                }
-            }
-        stream.play()
+        resetOneTimeRepeat()
+        playbackQueue.setContext(tracks.map { .init(song: catalogSong($0)) }, at: index)
+        failedEntries.removeAll()
+        startEntry(at: index, playing: true)
     }
 
-    private func stopStream() {
-        streamingPlayer?.pause()
-        streamingPlayer = nil
-        streamCompletion = nil
-        onlineQueue = []
-        buffering = false
+    func enqueue(_ song: LocalSong, at placement: QueuePlacement) {
+        cancelFade()
+        playbackQueue.add(song, at: placement)
+        publishNowPlaying()
+    }
+
+    func removeFromQueue(_ id: PlaybackQueue.Entry.ID) {
+        cancelFade()
+        playbackQueue.remove(id)
+        failedEntries.remove(id)
+        publishNowPlaying()
+    }
+
+    func playQueued(_ id: PlaybackQueue.Entry.ID) {
+        guard let index = playbackQueue.upcoming.firstIndex(where: { $0.id == id }) else { return }
+        resetOneTimeRepeat()
+        failedEntries.remove(id)
+        startEntry(at: index, playing: true)
     }
 
     func playMix(_ playlist: PlaylistMix, startingAt entry: UUID? = nil, preview: Bool = false) {
-        let available = playlist.entries.compactMap { item in
-            songs.first { $0.libraryKey == item.songKey }.map { (item, $0) }
-        }
-        guard !available.isEmpty else { return }
-        let position = entry.flatMap { id in available.firstIndex { $0.0.id == id } } ?? 0
-        let items: [QueueItem] = available.enumerated().map { index, item in
-            let settings: MixTransition
-            if index + 1 < available.count {
-                let pair = PlaylistMix.Pair(outgoing: item.0.id, incoming: available[index + 1].0.id)
-                settings = playlist.transitions[pair] ?? MixTransition()
-            } else {
-                settings = MixTransition()
+        let entries = playlist.entries.compactMap { item in
+            songs.first { $0.libraryKey == item.songKey }.map {
+                PlaybackQueue.Entry(id: item.id, song: $0)
             }
-            return QueueItem(song: item.1, transition: settings)
         }
-        guard load(items[position].song) else { return }
-        stopStream()
+        guard !entries.isEmpty else { return }
+        let position = entry.flatMap { id in entries.firstIndex { $0.id == id } } ?? 0
         clearMix()
-        queue = items
-        queueCount = items.count
-        queuePosition = position
+        failedEntries.removeAll()
+        if preview {
+            if queueBeforePreview == nil { queueBeforePreview = playbackQueue }
+            playbackQueue = PlaybackQueue()
+        } else {
+            resetOneTimeRepeat()
+        }
+        playbackQueue.setContext(entries, at: position)
         mixName = playlist.name
         activeMixID = playlist.id
+        mixTransitions = playlist.transitions
         isPreview = preview
-        if preview, let player {
-            seek(to: max(transitionStart(for: player, settings: items[position].transition) - 3, 0))
+        startEntry(at: position, playing: !preview)
+        if preview, let player, let next = nextIndex(),
+           let settings = transition(from: position, to: next) {
+            seek(to: max(transitionStart(for: player, settings: settings) - 3, 0))
+            resumePlayback()
         }
-        mixTicker = Timer.publish(every: 1.0 / 30, on: .main, in: .common)
-            .autoconnect()
-            .sink { [weak self] _ in self?.updateMix() }
-        start()
     }
 
     func isPlayingMix(_ id: UUID) -> Bool { activeMixID == id }
 
     func endPreview(_ id: UUID) {
         guard isPreview, activeMixID == id else { return }
-        player?.pause()
+        pausePlayback()
         clearMix()
-        refresh()
+        if let song = playbackQueue.current?.song {
+            if song.url.isFileURL {
+                stopStream()
+                load(song)
+            } else {
+                prepareStream(song)
+            }
+        }
+        publishNowPlaying()
     }
 
     private func clearMix() {
         cancelFade()
-        mixTicker?.cancel()
-        mixTicker = nil
         mixName = nil
         activeMixID = nil
-        queuePosition = nil
-        queueCount = 0
-        queue = []
+        if !autoMix { mixTicker = nil }
+        mixTransitions = [:]
+        if let saved = queueBeforePreview {
+            playbackQueue = saved
+            queueBeforePreview = nil
+        }
         isPreview = false
         previewStop = nil
+    }
+
+    private func startEntry(at start: Int, playing: Bool, transition: MixTransition? = nil) {
+        cancelFade()
+        blockedFade = nil
+        previewStop = nil
+        var position: Int? = start
+        while let index = position {
+            let item = playbackQueue.entries[index]
+            let song = item.song.catalogTrack.map(catalogSong) ?? item.song
+            if !song.url.isFileURL {
+                prepareStream(song)
+            } else if load(song) {
+                stopStream()
+                if let transition, index == start {
+                    player?.rate = transition.tempoRate
+                    seek(to: min(transition.cuePoint, max(duration - 0.25, 0)))
+                }
+            } else {
+                failedEntries.insert(item.id)
+                position = nextIndex(after: index)
+                continue
+            }
+            playbackQueue.select(index)
+            if playing { resumePlayback() }
+            else { pausePlayback() }
+            return
+        }
+        pausePlayback()
+    }
+
+    private func prepareStream(_ song: LocalSong) {
+        stopStream()
+        player?.disconnect()
+        player = nil
+        engine.stop()
+        mixTicker = nil
+        progressTicker = nil
+
+        let item = AVPlayerItem(url: song.url)
+        let stream = AVPlayer(playerItem: item)
+        streamingPlayer = stream
+        selected = song
+        duration = 0
+        time = 0
+        isPlaying = false
+        NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak item] _ in
+                guard let self, let item, self.streamingPlayer?.currentItem === item else { return }
+                self.playbackEnded()
+            }
+            .store(in: &streamObservers)
+        NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak item] _ in
+                guard let self, let item, self.streamingPlayer?.currentItem === item else { return }
+                self.streamFailed()
+            }
+            .store(in: &streamObservers)
+        item.publisher(for: \.status)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak item] status in
+                guard let self, let item, self.streamingPlayer?.currentItem === item else { return }
+                if status == .failed { self.streamFailed() } else { self.refresh() }
+            }
+            .store(in: &streamObservers)
+        stream.publisher(for: \.timeControlStatus)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak stream] _ in
+                guard let self, let stream, self.streamingPlayer === stream else { return }
+                self.refresh()
+                self.publishNowPlaying()
+            }
+            .store(in: &streamObservers)
+        streamTimeObserver = stream.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main
+        ) { [weak self, weak stream] _ in
+            Task { @MainActor in
+                guard let self, let stream, self.streamingPlayer === stream else { return }
+                self.refresh()
+            }
+        }
+    }
+
+    private func stopStream() {
+        if let token = streamTimeObserver { streamingPlayer?.removeTimeObserver(token) }
+        streamTimeObserver = nil
+        streamObservers.removeAll()
+        streamingPlayer?.pause()
+        streamingPlayer = nil
+        buffering = false
+    }
+
+    private func streamFailed() {
+        guard let result = playbackQueue.current, failedEntries.insert(result.id).inserted else { return }
+        if wantsPlayback, let next = nextIndex() {
+            resetOneTimeRepeat()
+            startEntry(at: next, playing: true)
+        } else {
+            pausePlayback()
+            error = "Couldn’t load “\(result.song.title)” from Internet Archive."
+        }
+    }
+
+    private func activateAudioSession() throws {
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playback {
+            try session.setCategory(.playback, mode: .default)
+        }
+        try session.setActive(true)
+    }
+
+    func resumePlayback() {
+        guard selected != nil else { return }
+        wantsPlayback = true
+        guard !interrupted else { return }
+        do {
+            try activateAudioSession()
+            if let stream = streamingPlayer {
+                if stream.currentItem?.status == .failed, let song = selected {
+                    if let id = playbackQueue.current?.id { failedEntries.remove(id) }
+                    prepareStream(song)
+                } else if duration > 0, time >= duration {
+                    seek(to: 0)
+                }
+                buffering = true
+                streamingPlayer?.play()
+                isPlaying = true
+            } else if let player {
+                if !engine.isRunning { try engine.start() }
+                if player.currentTime >= duration { seek(to: 0) }
+                guard player.play() else { throw PlaybackError.cannotStart }
+                if let fade, !fade.incoming.play() { cancelFade() }
+                isPlaying = true
+                if autoMix || activeMixID != nil { startMixTicker() }
+                if progressTicker == nil {
+                    progressTicker = Timer.publish(every: 0.2, on: .main, in: .common)
+                        .autoconnect()
+                        .sink { [weak self] _ in self?.refresh() }
+                }
+            }
+            publishesNowPlaying = true
+            publishNowPlaying()
+        } catch {
+            pausePlayback()
+            self.error = error.localizedDescription
+        }
+    }
+
+    private enum PlaybackError: LocalizedError {
+        case cannotStart
+
+        var errorDescription: String? { "This audio file couldn’t start." }
+    }
+
+    func pausePlayback() {
+        if let player, player.isPlaying { time = player.currentTime }
+        wantsPlayback = false
+        streamingPlayer?.pause()
+        player?.pause()
+        fade?.incoming.pause()
+        buffering = false
+        isPlaying = false
+        mixTicker = nil
+        progressTicker = nil
+        publishNowPlaying()
+    }
+
+    func stopPlayback() {
+        pausePlayback()
+        seek(to: 0)
+        publishesNowPlaying = false
+        systemPlayer.clear()
+        engine.pause()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    func togglePlayback() {
+        if wantsPlayback { pausePlayback() }
+        else { resumePlayback() }
+    }
+
+    func seek(to position: TimeInterval) {
+        guard position.isFinite, duration > 0 else { return }
+        let target = min(max(position, 0), duration)
+        if let stream = streamingPlayer {
+            stream.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                        toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak stream] finished in
+                Task { @MainActor in
+                    guard finished, let self, let stream, self.streamingPlayer === stream else { return }
+                    self.refresh()
+                    self.publishNowPlaying()
+                }
+            }
+            time = target
+        } else if let player {
+            cancelFade()
+            // AVAudioPlayerNode cannot schedule a segment starting at EOF.
+            // Keep an active deck a sample before EOF so it can complete normally.
+            player.currentTime = min(target, player.isPlaying ? max(duration - 0.001, 0) : duration)
+            time = player.currentTime
+        }
+        publishNowPlaying()
+    }
+
+    func step(by offset: Int) {
+        if offset < 0, time > 3 {
+            seek(to: 0)
+            return
+        }
+        guard let target = playbackQueue.position(after: offset, wraps: !isPreview && repeatMode == .playlist) else {
+            if offset < 0 { seek(to: 0) }
+            return
+        }
+        resetOneTimeRepeat()
+        failedEntries.remove(playbackQueue.entries[target].id)
+        startEntry(at: target, playing: wantsPlayback || !publishesNowPlaying)
+    }
+
+    private func nextIndex(after index: Int? = nil) -> Int? {
+        let wraps = !isPreview && repeatMode == .playlist
+        var position = playbackQueue.position(after: 1, from: index, wraps: wraps)
+        for _ in playbackQueue.entries {
+            guard let candidate = position else { return nil }
+            if !failedEntries.contains(playbackQueue.entries[candidate].id) { return candidate }
+            position = playbackQueue.position(after: 1, from: candidate, wraps: wraps)
+        }
+        return nil
+    }
+
+    private func resetOneTimeRepeat() {
+        if !isPreview, repeatMode == .once { repeatMode = .off }
+    }
+
+    private func refresh() {
+        if let stream = streamingPlayer {
+            let length = stream.currentItem?.duration.seconds ?? 0
+            let head = stream.currentTime().seconds
+            if head.isFinite, abs(time - head) > 0.01 { time = head }
+            let waiting = wantsPlayback && stream.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            if buffering != waiting { buffering = waiting }
+            if length.isFinite, length > 0, duration != length {
+                duration = length
+                publishNowPlaying()
+            }
+            if stream.timeControlStatus == .playing { rememberPlayback() }
+        } else if let player, player.isPlaying {
+            time = player.currentTime
+            rememberPlayback()
+        }
+    }
+
+    private func publishNowPlaying() {
+        guard publishesNowPlaying, let song = selected else { return }
+        let rate: Double
+        if let stream = streamingPlayer {
+            rate = wantsPlayback && !interrupted && stream.timeControlStatus == .playing ? Double(stream.rate) : 0
+        } else {
+            rate = wantsPlayback && !interrupted && player?.isPlaying == true ? Double(player?.rate ?? 1) : 0
+        }
+        systemPlayer.update(song: song, duration: duration, time: time, rate: rate,
+                            hasPrevious: time > 0 || playbackQueue.index != nil, hasNext: nextIndex() != nil)
+    }
+
+    private func observeAudioSession() {
+        let notifications = NotificationCenter.default
+        notifications.publisher(for: AVAudioSession.interruptionNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] notification in self?.handleInterruption(notification) }
+            .store(in: &sessionObservers)
+        notifications.publisher(for: AVAudioSession.routeChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] notification in
+                let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                    self?.pausePlayback()
+                }
+            }
+            .store(in: &sessionObservers)
+        notifications.publisher(for: .AVAudioEngineConfigurationChange, object: engine)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, let player = self.player else { return }
+                self.cancelFade()
+                player.pause()
+                player.currentTime = self.time
+                if self.wantsPlayback, !self.interrupted { self.resumePlayback() }
+            }
+            .store(in: &sessionObservers)
+    }
+
+    private func handleInterruption(_ notification: Notification) {
+        guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        switch type {
+        case .began:
+            interrupted = true
+            let resume = wantsPlayback
+            pausePlayback()
+            wantsPlayback = resume
+        case .ended:
+            interrupted = false
+            let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            if wantsPlayback, AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
+                resumePlayback()
+            } else {
+                pausePlayback()
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    private func startMixTicker() {
+        guard mixTicker == nil else { return }
+        mixTicker = Timer.publish(every: 1.0 / 30, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in self?.updateMix() }
     }
 
     private func cancelFade() {
         fade?.incoming.disconnect()
         fade = nil
-        mixingInto = nil
+        if mixingInto != nil { mixingInto = nil }
         player?.volume = 1
         player?.applyHighPass(nil)
     }
 
-    private func activateAudioSession() throws {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback)
-        try session.setActive(true)
-    }
-
-    private func start() {
-        guard let player else { return }
-        do {
-            try activateAudioSession()
-            if !engine.isRunning { try engine.start() }
-            if time >= duration { seek(to: 0) }
-            isPlaying = player.play()
-            if isPlaying {
-                if let fade, !fade.incoming.play() { cancelFade() }
-            } else {
-                error = "This audio file couldn’t start."
+    private func transition(from index: Int, to destination: Int) -> MixTransition? {
+        guard index != destination, playbackQueue.entries[destination].song.url.isFileURL else { return nil }
+        if activeMixID != nil, destination == index + 1 {
+            let entries = playbackQueue.entries
+            if entries[index].placement == nil, entries[destination].placement == nil {
+                let pair = PlaylistMix.Pair(outgoing: entries[index].id, incoming: entries[destination].id)
+                return mixTransitions[pair] ?? MixTransition()
             }
-        } catch {
-            self.error = error.localizedDescription
         }
-    }
-
-    func togglePlayback() {
-        if let stream = streamingPlayer {
-            if stream.timeControlStatus != .paused || buffering {
-                stream.pause()
-                buffering = false
-                isPlaying = false
-            } else if stream.currentItem?.status == .failed,
-                      onlineQueue.indices.contains(onlinePosition) {
-                playOpenTrack(onlineQueue[onlinePosition], queue: onlineQueue)
-            } else {
-                if duration > 0, time >= duration - 0.05 { stream.seek(to: .zero) }
-                stream.play()
-                isPlaying = true
-            }
-            return
-        }
-        if player?.isPlaying == true {
-            player?.pause()
-            fade?.incoming.pause()
-            refresh()
-        } else {
-            start()
-        }
-    }
-
-    func seek(to position: TimeInterval) {
-        if let stream = streamingPlayer {
-            guard duration > 0 else { return }
-            let target = min(max(position, 0), duration)
-            stream.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                        toleranceBefore: .zero, toleranceAfter: .zero)
-            time = target
-            return
-        }
-        guard let player else { return }
-        cancelFade()
-        player.currentTime = min(max(position, 0), duration)
-        time = player.currentTime
-    }
-
-    func step(by offset: Int) {
-        if streamingPlayer != nil {
-            let target = onlinePosition + offset
-            if onlineQueue.indices.contains(target) {
-                playOpenTrack(onlineQueue[target], queue: onlineQueue)
-            }
-            return
-        }
-        if let position = queuePosition {
-            let next = position + offset
-            if queue.indices.contains(next), load(queue[next].song) {
-                cancelFade()
-                queuePosition = next
-                previewStop = nil
-                start()
-            }
-            return
-        }
-        guard let index = songs.firstIndex(where: { $0.id == selected?.id }) else { return }
-        play(songs[(index + offset + songs.count) % songs.count])
-    }
-
-    func refresh() {
-        if let stream = streamingPlayer {
-            let length = stream.currentItem?.duration.seconds ?? 0
-            let head = stream.currentTime().seconds
-            if length.isFinite, length > 0 { duration = length }
-            if head.isFinite { time = head }
-            if stream.currentItem?.status == .failed {
-                if isPlaying || buffering {
-                    self.error = "Couldn’t load this track from Internet Archive."
-                    stream.pause()
-                }
-                buffering = false
-                isPlaying = false
-            } else {
-                buffering = stream.timeControlStatus == .waitingToPlayAtSpecifiedRate
-                isPlaying = stream.timeControlStatus != .paused
-                if stream.timeControlStatus == .playing { rememberPlayback() }
-            }
-            return
-        }
-        guard let player else { return }
-        if player.isPlaying || isPlaying { time = player.currentTime }
-        isPlaying = player.isPlaying
-        if isPlaying { rememberPlayback() }
+        return autoMix && !isPreview ? MixTransition(automatic: false, duration: 4) : nil
     }
 
     private func transitionStart(for outgoing: MixDeck, settings: MixTransition) -> Double {
-        // Leave time for very short tracks, even when the requested transition exceeds their length.
-        let rate = Double(outgoing.rate)
         let tail = min(settings.trimmedTail, max(outgoing.duration - 0.25, 0))
         let available = outgoing.duration - tail
-        let overlap = min(settings.overlap * rate, available * 0.7)
+        let overlap = min(settings.overlap * Double(outgoing.rate), available * 0.7)
         return available - overlap
     }
 
     private func updateMix() {
-        guard let player, player.isPlaying, let index = queuePosition else { return }
+        guard wantsPlayback, !interrupted, let player, player.isPlaying, let index = queuePosition else { return }
         if let stop = previewStop, player.currentTime >= stop {
             previewStop = nil
-            player.pause()
-            refresh()
+            pausePlayback()
             return
         }
         if let fade {
             let progress = (player.currentTime - fade.beganAt) / fade.duration
             if progress >= 1 {
-                finishFade(after: index, fade: fade)
+                finishFade(fade)
             } else {
                 let volumes = fade.curve.volumes(at: progress)
                 player.volume = volumes.outgoing
@@ -518,18 +770,17 @@ final class AudioLibrary: ObservableObject {
             return
         }
 
-        guard queue.indices.contains(index + 1) else { return }
-        let settings = queue[index].transition
-        if player.currentTime >= transitionStart(for: player, settings: settings) {
-            beginTransition(after: index, from: player)
-        }
+        guard isPreview || (repeatMode != .once && repeatMode != .song),
+              let destination = nextIndex(), blockedFade != playbackQueue.entries[destination].id,
+              let settings = transition(from: index, to: destination),
+              player.currentTime >= transitionStart(for: player, settings: settings) else { return }
+        beginTransition(to: destination, from: player, settings: settings)
     }
 
-    private func beginTransition(after index: Int, from outgoing: MixDeck) {
-        let settings = queue[index].transition
-        let song = queue[index + 1].song
+    private func beginTransition(to index: Int, from outgoing: MixDeck, settings: MixTransition) {
+        let entry = playbackQueue.entries[index]
         do {
-            let incoming = try makePlayer(for: song)
+            let incoming = try makePlayer(for: entry.song)
             incoming.rate = settings.tempoRate
             incoming.currentTime = min(settings.cuePoint, max(incoming.duration - 0.25, 0))
             let remaining = (outgoing.duration - settings.trimmedTail - outgoing.currentTime)
@@ -537,58 +788,70 @@ final class AudioLibrary: ObservableObject {
             let incomingTime = (incoming.duration - incoming.currentTime) / Double(incoming.rate)
             let overlap = min(settings.overlap, remaining, incomingTime * 0.7)
             if overlap < 0.08 || !outgoing.isPlaying {
-                promote(incoming, to: index + 1)
-                start()
+                guard incoming.play() else {
+                    incoming.disconnect()
+                    blockedFade = entry.id
+                    return
+                }
+                promote(incoming, to: index)
                 return
             }
             incoming.volume = 0
             let effect = settings.automatic ? MixEffect.none : (settings.effect ?? .none)
+            guard incoming.play() else {
+                incoming.disconnect()
+                blockedFade = entry.id
+                return
+            }
             let initialFilters = effect.filters(at: 0)
             outgoing.applyHighPass(initialFilters.outgoing)
             incoming.applyHighPass(initialFilters.incoming)
-            guard incoming.play() else {
-                incoming.disconnect()
-                clearMix()
-                error = "Couldn’t start the next song in this mix."
-                return
-            }
-            fade = Fade(incoming: incoming, beganAt: outgoing.currentTime,
+            fade = Fade(incoming: incoming, destination: index, beganAt: outgoing.currentTime,
                         duration: overlap * Double(outgoing.rate), curve: settings.envelope, effect: effect)
-            mixingInto = song.title
+            mixingInto = entry.song.title
         } catch {
-            clearMix()
-            self.error = error.localizedDescription
+            blockedFade = entry.id
         }
     }
 
-    private func finishFade(after index: Int, fade: Fade) {
+    private func finishFade(_ fade: Fade) {
         self.fade = nil
-        promote(fade.incoming, to: index + 1)
+        promote(fade.incoming, to: fade.destination)
     }
 
     private func promote(_ incoming: MixDeck, to index: Int) {
         incoming.volume = 1
         incoming.applyHighPass(nil)
-        replacePlayer(incoming, song: queue[index].song)
-        queuePosition = index
+        replacePlayer(incoming, song: playbackQueue.entries[index].song)
+        playbackQueue.select(index)
+        blockedFade = nil
         mixingInto = nil
-        if isPreview {
-            previewStop = min(incoming.duration, incoming.currentTime + 4)
-        }
+        if isPreview { previewStop = min(incoming.duration, incoming.currentTime + 4) }
+        publishNowPlaying()
     }
 
     private func playerDidFinish(_ finished: MixDeck) {
         guard player === finished else { return }
-        if let index = queuePosition, queue.indices.contains(index + 1) {
-            if let fade {
-                finishFade(after: index, fade: fade)
-            } else {
-                beginTransition(after: index, from: finished)
-            }
+        playbackEnded()
+    }
+
+    private func playbackEnded() {
+        guard wantsPlayback else { return }
+        if let fade {
+            finishFade(fade)
             return
         }
-        cancelFade()
-        isPlaying = false
         time = duration
+        if !isPreview, repeatMode == .song || repeatMode == .once {
+            resetOneTimeRepeat()
+            seek(to: 0)
+            resumePlayback()
+        } else if previewStop == nil, let index = queuePosition, let next = nextIndex() {
+            let settings = transition(from: index, to: next)
+            startEntry(at: next, playing: true, transition: settings)
+            if isPreview { previewStop = min(duration, time + 4) }
+        } else {
+            pausePlayback()
+        }
     }
 }

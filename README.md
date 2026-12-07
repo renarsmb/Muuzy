@@ -6,11 +6,11 @@
   <img alt="Muuzy logo" src="./Muuzy-light.png" width="240">
 </picture>
 
-Muuzy is an iPhone music player with customizable controls and themes. Its interface uses native Liquid Glass on iOS 26 and translucent materials on earlier supported versions. Time Machine takes you through music from the 1970s onward and gives the player a look inspired by each decade.
+Muuzy is an iPhone music player with customizable controls and themes. Its interface uses native Liquid Glass throughout the iOS 26 interface. Time Machine takes you through music from the 1970s onward and gives the player a look inspired by each decade.
 
 ## Run on iPhone
 
-Open `Muuzy.xcodeproj` in Xcode 16 or later. Select the **Muuzy** scheme and an iPhone simulator running iOS 17 or later, then choose **Run**. To run on a physical iPhone, select your development team under **Signing & Capabilities**.
+Open `Muuzy.xcodeproj` in Xcode 26 or later. Select the **Muuzy** scheme and an iPhone simulator running iOS 26 or later, then choose **Run**. To run on a physical iPhone, select your development team under **Signing & Capabilities**.
 
 - In **Home → Now Playing**, press play to hear the bundled original demo track, *Midnight Loop*.
 - In **Library**, use **Import Audio** to add tracks from Files. Muuzy keeps a local copy.
@@ -49,6 +49,6 @@ This check compiles Muuzy for the iPhone Simulator. To install on a physical iPh
 
 1. On GitHub, open an **iOS Build** run from a pull request in this repository. When the workflow is on the default branch, you can also choose **Run workflow** and leave **Build an unsigned IPA for a physical iPhone** enabled.
 2. Open the completed run and download **Muuzy-unsigned-IPA** under **Artifacts**. Extract `Muuzy-unsigned.ipa` from the downloaded ZIP.
-3. On Windows, use AltStore Classic to sign and install the IPA with your Apple Account. Follow the [AltStore Windows setup guide](https://faq.altstore.io/altstore-classic/how-to-install-altstore-classic/windows) and enable Developer Mode if your iPhone prompts for it. Muuzy requires iOS 17 or later.
+3. On Windows, use AltStore Classic to sign and install the IPA with your Apple Account. Follow the [AltStore Windows setup guide](https://faq.altstore.io/altstore-classic/how-to-install-altstore-classic/windows) and enable Developer Mode if your iPhone prompts for it. Muuzy requires iOS 26 or later.
 
 A free Apple Account can sign the app for personal testing. Refresh the app through AltStore every seven days to keep that signing active.

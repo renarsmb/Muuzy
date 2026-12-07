@@ -205,6 +205,9 @@ private struct CatalogReleaseView: View {
                                     .buttonStyle(.borderless)
                                     .accessibilityLabel("Keep \(track.title) offline")
                                 }
+                                QueuePlacementMenu(title: track.title) {
+                                    audio.enqueue(audio.catalogSong(track), at: $0)
+                                }
                             }
                         }
                     }

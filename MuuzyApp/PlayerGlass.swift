@@ -1,45 +1,14 @@
 import SwiftUI
 
 extension View {
-    @ViewBuilder
     func playerGlass(cornerRadius: CGFloat, interactive: Bool = false, tint: Color? = nil) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            let glass = tint.map { Glass.regular.tint($0) } ?? .regular
-            glassEffect(interactive ? glass.interactive() : glass, in: shape)
-        } else {
-            glassMaterial(in: shape, tint: tint)
-        }
-        #else
-        glassMaterial(in: shape, tint: tint)
-        #endif
+        let glass = tint.map { Glass.regular.tint($0) } ?? .regular
+        return glassEffect(interactive ? glass.interactive() : glass, in: shape)
     }
 
-    private func glassMaterial(in shape: RoundedRectangle, tint: Color?) -> some View {
-        background {
-            shape.fill(.regularMaterial)
-                .overlay {
-                    shape.fill(tint ?? .clear)
-                }
-        }
-        .overlay {
-            shape.strokeBorder(.white.opacity(0.38), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
-    }
-
-    @ViewBuilder
     func pairedGlass(spacing: CGFloat = 12) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) { self }
-        } else {
-            self
-        }
-        #else
-        self
-        #endif
+        GlassEffectContainer(spacing: spacing) { self }
     }
 
     func glassListBackground() -> some View {

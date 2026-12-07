@@ -1,4 +1,3 @@
-import Combine
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -99,6 +98,7 @@ struct ContentView: View {
     @State private var showingTimeMachine = false
     @State private var showingPlayer = false
     @State private var showingLyrics = false
+    @State private var showingQueue = false
     @State private var editingFromPlayer = false
     @State private var searchQuery = ""
     @State private var libraryFilter: LibraryFilter = .all
@@ -120,7 +120,6 @@ struct ContentView: View {
         Accent(name: "Coral", color: Color(red: 1, green: 0.54, blue: 0.64)),
         Accent(name: "Amber", color: Color(red: 1, green: 0.70, blue: 0.34))
     ]
-    private let timer = Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()
     private var theme: Era { Era(rawValue: themeOverride) ?? era }
     private var accent: Color { accents.first { $0.name == accentName }?.color ?? theme.accent }
     private let ink = Color(red: 0.13, green: 0.10, blue: 0.22)
@@ -139,30 +138,15 @@ struct ContentView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    switch page {
-                    case .home: home
-                    case .library: library
-                    case .search: search
-                    case .profile: profile
-                    }
+        TabView(selection: $page) {
+            ForEach(Page.allCases) { item in
+                Tab(item.rawValue, systemImage: item.symbol(selected: false), value: item) {
+                    tabPage(item)
                 }
-                .frame(maxWidth: 560)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 16)
-                .frame(maxWidth: .infinity)
             }
-            .id(page == .home && showingTimeMachine ? "Time Machine" : page.rawValue)
-            .scrollDismissesKeyboard(.interactively)
-            if page != .profile { nowPlayingPill }
-            navigation
         }
-        .background { pageBackground.ignoresSafeArea() }
+        .tabBarMinimizeBehavior(.never)
         .tint(isDark ? accent : ink)
-        .onReceive(timer) { _ in audio.refresh() }
         .onChange(of: audio.selected?.id) { _, _ in seeking = false }
         .fullScreenCover(isPresented: $customization) { themeEditor }
         .sheet(isPresented: $showingPlayer, onDismiss: {
@@ -278,35 +262,30 @@ struct ContentView: View {
         .padding(.bottom, 7)
     }
 
-    private var navigation: some View {
-        HStack(spacing: 0) {
-            ForEach(Page.allCases) { item in
-                Button {
-                    if item == .home { showingTimeMachine = false }
-                    page = item
-                } label: {
-                    Image(systemName: item.symbol(selected: page == item))
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(page == item ? Color.primary : Color.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 43)
-                        .background {
-                            if page == item {
-                                Capsule().fill(activeGlassTint)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 55)
-                        .contentShape(Rectangle())
+    private func tabPage(_ item: Page) -> some View {
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    switch item {
+                    case .home: home
+                    case .library: library
+                    case .search: search
+                    case .profile: profile
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item.rawValue)
-                .accessibilityAddTraits(page == item ? .isSelected : [])
+                .frame(maxWidth: 560)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity)
             }
+            .id(item == .home && showingTimeMachine ? "Time Machine" : item.rawValue)
+            .scrollDismissesKeyboard(.interactively)
         }
-        .padding(.horizontal, 7)
-        .playerGlass(cornerRadius: 28)
-        .frame(maxWidth: 560)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 6)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if item != .profile { nowPlayingPill }
+        }
+        .background { pageBackground.ignoresSafeArea() }
     }
 
     private static func opensPlayer(for translation: CGSize) -> Bool {
@@ -455,18 +434,35 @@ struct ContentView: View {
                 }
             }
 
-            Button {
-                showingLyrics.toggle()
-            } label: {
-                Label(showingLyrics ? "Back to player" : "Lyrics",
-                      systemImage: showingLyrics ? "music.note" : "quote.bubble")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    .playerGlass(cornerRadius: 22, interactive: true, tint: showingLyrics ? activeGlassTint : nil)
+            HStack(spacing: 12) {
+                Menu {
+                    Picker("Repeat", selection: $audio.repeatMode) {
+                        ForEach(RepeatMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                } label: {
+                    Image(systemName: audio.repeatMode.symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .playerGlass(cornerRadius: 22, interactive: true,
+                                     tint: audio.repeatMode == .off ? nil : activeGlassTint)
+                }
+                .accessibilityLabel("Repeat")
+                .accessibilityValue(audio.repeatMode.rawValue)
+
+                Button(showingLyrics ? "Player" : "Lyrics",
+                       systemImage: showingLyrics ? "music.note" : "quote.bubble") {
+                    showingLyrics.toggle()
+                }
+                .buttonStyle(PlayerGlassButtonStyle(tint: showingLyrics ? activeGlassTint : nil))
+                .disabled(audio.selected == nil)
+
+                Button("Queue", systemImage: "list.bullet") { showingQueue = true }
+                    .buttonStyle(PlayerGlassButtonStyle())
             }
-            .buttonStyle(.plain)
-            .disabled(audio.selected == nil)
+            .pairedGlass(spacing: 6)
+            .padding(.horizontal, 14)
             .padding(.bottom, 8)
         }
         .background { pageBackground.ignoresSafeArea() }
@@ -474,6 +470,7 @@ struct ContentView: View {
         .presentationDragIndicator(.visible)
         .presentationContentInteraction(.resizes)
         .fullScreenCover(isPresented: $editingFromPlayer) { themeEditor }
+        .sheet(isPresented: $showingQueue) { PlaybackQueueView(audio: audio) }
     }
 
     private var playerPage: some View {
@@ -745,7 +742,7 @@ struct ContentView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(filtered) { song in
-                        localSongRow(song)
+                        localSongRow(song, source: filtered)
                     }
                 }
             }
@@ -776,7 +773,9 @@ struct ContentView: View {
             }
             if !query.isEmpty && !localMatches.isEmpty {
                 Text("From your library").font(.headline).accessibilityAddTraits(.isHeader)
-                ForEach(localMatches, content: localSongRow)
+                ForEach(localMatches) { song in
+                    localSongRow(song, source: localMatches)
+                }
             }
             OpenCatalogView(audio: audio, query: query)
         }
@@ -841,9 +840,16 @@ struct ContentView: View {
         }
     }
 
-    private func localSongRow(_ song: LocalSong) -> some View {
+    private func localSongRow(_ song: LocalSong, source: [LocalSong]) -> some View {
+        HStack(spacing: 0) {
+            localSongButton(song, source: source)
+            QueuePlacementMenu(title: song.title) { audio.enqueue(song, at: $0) }
+        }
+    }
+
+    private func localSongButton(_ song: LocalSong, source: [LocalSong]) -> some View {
         Button {
-            audio.play(song)
+            audio.play(song, in: source)
         } label: {
             HStack(spacing: 11) {
                 Group {

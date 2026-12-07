@@ -72,11 +72,12 @@ final class MixDeck {
             node.scheduleSegment(file, startingFrame: startFrame, frameCount: frames, at: nil,
                                  completionCallbackType: .dataPlayedBack) { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, self.scheduleID == id, self.isPlaying else { return }
+                    guard let self, self.scheduleID == id else { return }
+                    let wasPlaying = self.isPlaying
                     self.isPlaying = false
                     self.scheduled = false
                     self.startFrame = self.file.length
-                    self.onFinish?(self)
+                    if wasPlaying { self.onFinish?(self) }
                 }
             }
             scheduled = true
