@@ -29,6 +29,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Select Xcode 26
+        run: |
+          for xcode in /Applications/Xcode_26*.app; do
+            if [[ -d "$xcode/Contents/Developer" ]]; then
+              echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "Xcode 26 is required for native Liquid Glass." >&2
+          exit 1
+
       - name: Show Xcode version
         run: xcodebuild -version
 
@@ -59,6 +70,17 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Select Xcode 26
+        run: |
+          for xcode in /Applications/Xcode_26*.app; do
+            if [[ -d "$xcode/Contents/Developer" ]]; then
+              echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "Xcode 26 is required for native Liquid Glass." >&2
+          exit 1
 
       - name: Build for a physical iPhone
         run: |

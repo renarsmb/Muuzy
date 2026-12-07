@@ -364,9 +364,10 @@ final class AudioLibrary: ObservableObject {
         mixTransitions = playlist.transitions
         isPreview = preview
         startEntry(at: position, playing: !preview)
-        if preview, let player, let next = nextIndex(),
-           let settings = transition(from: position, to: next) {
-            seek(to: max(transitionStart(for: player, settings: settings) - 3, 0))
+        if preview {
+            if let player, let next = nextIndex(), let settings = transition(from: position, to: next) {
+                seek(to: max(transitionStart(for: player, settings: settings) - 3, 0))
+            }
             resumePlayback()
         }
     }
@@ -635,7 +636,7 @@ final class AudioLibrary: ObservableObject {
         if !isPreview, repeatMode == .once { repeatMode = .off }
     }
 
-    private func refresh() {
+    func refresh() {
         if let stream = streamingPlayer {
             let length = stream.currentItem?.duration.seconds ?? 0
             let head = stream.currentTime().seconds

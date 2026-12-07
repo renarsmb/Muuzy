@@ -6,7 +6,7 @@
   <img alt="Muuzy logo" src="./Muuzy-light.png" width="240">
 </picture>
 
-Muuzy is an iPhone music player with customizable controls and themes. Its interface uses native Liquid Glass throughout the iOS 26 interface. Time Machine takes you through music from the 1970s onward and gives the player a look inspired by each decade.
+Muuzy is an iPhone music player with customizable controls and themes. Its controls and tab bar use native iOS 26 Liquid Glass. Time Machine takes you through music from the 1970s onward and gives the player a look inspired by each decade.
 
 ## Run on iPhone
 
@@ -23,6 +23,12 @@ Open `Muuzy.xcodeproj` in Xcode 26 or later. Select the **Muuzy** scheme and an 
 Tap the sliders button to open the full-screen editor. Select and drag elements on the canvas or use the inspector for precise placement, style, photos, and actions. Use **Preview** to try actions such as skipping or jumping ten seconds. Tap **Save** to apply, or hold it for **Save as Draft** and **Discard Changes**. Drafts and saved layouts are under **My Themes**.
 
 Tap the Now Playing pill or swipe up on it to open the full player from Home, Library, or Search. Swipe down to dismiss it without interrupting playback. Home shows recent listening, popular releases, and Time Machine.
+
+## Queue and background playback
+
+After you start a song, iOS shows Muuzy’s playback controls on the Lock Screen and in Control Center. Playback continues when the app is in the background. From a song’s **…** menu, use **Play Next** to give it priority, **Add to Front** to put it before the regular queue, or **Add to End** to append it.
+
+Open **Now Playing → Queue** to see what’s coming up, remove a song, turn on AutoMix, or stop playback. **Repeat Once** plays the current song one more time. **Repeat Song** repeats it until you change modes, and **Repeat Playlist** loops the playback queue. AutoMix blends consecutive imported or downloaded songs with a crossfade of up to four seconds.
 
 ## Mix a playlist
 
