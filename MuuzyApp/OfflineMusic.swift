@@ -90,9 +90,20 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
     static let shared = OfflineMusicDownloads()
     static let didComplete = Notification.Name("MuuzyOfflineMusicDownloadDidComplete")
 
-    struct Completion {
+    struct Completion: Codable {
+        var id = UUID()
         let track: CatalogTrack
         let succeeded: Bool
+    }
+
+    private let completionKey = "muuzy.latestCatalogDownload"
+    var savedCompletion: Completion? {
+        guard let data = UserDefaults.standard.data(forKey: completionKey) else { return nil }
+        return try? JSONDecoder().decode(Completion.self, from: data)
+    }
+
+    func dismissCompletion(_ id: UUID) {
+        if savedCompletion?.id == id { UserDefaults.standard.removeObject(forKey: completionKey) }
     }
 
     // The delegate and app lifecycle callbacks are both delivered on the main queue.
@@ -153,7 +164,11 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
     }
 
     private func finish(_ track: CatalogTrack, succeeded: Bool) {
-        NotificationCenter.default.post(name: Self.didComplete, object: Completion(track: track, succeeded: succeeded))
+        let result = Completion(track: track, succeeded: succeeded)
+        if let data = try? JSONEncoder().encode(result) {
+            UserDefaults.standard.set(data, forKey: completionKey)
+        }
+        NotificationCenter.default.post(name: Self.didComplete, object: result)
     }
 }
 

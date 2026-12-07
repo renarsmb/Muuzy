@@ -3,15 +3,22 @@ import WebKit
 
 @MainActor
 final class MusicDownloadBrowser: NSObject, ObservableObject, WKNavigationDelegate {
-    private struct Transfer {
+    private final class Transfer {
+        let download: WKDownload
         let filename: String
         let location: URL
-        let backgroundTask: UIBackgroundTaskIdentifier
+        var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+        init(download: WKDownload, filename: String, location: URL) {
+            self.download = download
+            self.filename = filename
+            self.location = location
+        }
     }
 
     @Published private(set) var downloadCount = 0
     @Published private(set) var pageError = false
-    var onDownload: ((URL, String) -> Void)?
+    var onDownload: ((URL, String, @escaping () -> Void) -> Void)?
     var onFailure: ((String) -> Void)?
     private var transfers: [ObjectIdentifier: Transfer] = [:]
 
@@ -87,25 +94,31 @@ extension MusicDownloadBrowser: WKDownloadDelegate {
                   suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         guard let ext = Self.audioExtension(filename: suggestedFilename, response: response) else {
             completionHandler(nil)
+            onFailure?(suggestedFilename)
             return
         }
         let key = ObjectIdentifier(download)
         let location = URL.temporaryDirectory.appending(component: UUID().uuidString + "." + ext)
-        let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Save browser audio") { [weak self] in
-            guard let self, let transfer = self.transfers[key] else { return }
-            UIApplication.shared.endBackgroundTask(transfer.backgroundTask)
-            self.transfers[key] = Transfer(filename: transfer.filename, location: transfer.location,
-                                           backgroundTask: .invalid)
+        let transfer = Transfer(download: download, filename: suggestedFilename, location: location)
+        transfer.backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Save browser audio") { [weak self, weak transfer] in
+            Task { @MainActor in
+                guard let transfer else { return }
+                self?.endBackgroundTask(transfer)
+            }
         }
-        transfers[key] = Transfer(filename: suggestedFilename, location: location, backgroundTask: backgroundTask)
+        transfers[key] = transfer
         completionHandler(location)
         downloadCount += 1
     }
 
     func downloadDidFinish(_ download: WKDownload) {
         guard let transfer = transfers.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        onDownload?(transfer.location, transfer.filename)
-        endBackgroundTask(transfer)
+        guard let onDownload else {
+            try? FileManager.default.removeItem(at: transfer.location)
+            endBackgroundTask(transfer)
+            return
+        }
+        onDownload(transfer.location, transfer.filename) { self.endBackgroundTask(transfer) }
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
@@ -116,7 +129,10 @@ extension MusicDownloadBrowser: WKDownloadDelegate {
     }
 
     private func endBackgroundTask(_ transfer: Transfer) {
-        if transfer.backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(transfer.backgroundTask) }
+        if transfer.backgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(transfer.backgroundTask)
+            transfer.backgroundTask = .invalid
+        }
     }
 }
 

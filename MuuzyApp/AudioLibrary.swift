@@ -44,7 +44,7 @@ final class AudioLibrary: ObservableObject {
     @Published private(set) var recentTracks: [RecentTrack] = []
 
     struct DownloadNotice: Identifiable {
-        let id = UUID()
+        var id = UUID()
         let title: String
         let succeeded: Bool
     }
@@ -226,6 +226,7 @@ final class AudioLibrary: ObservableObject {
     }
 
     func dismissDownloadNotice(_ id: DownloadNotice.ID) {
+        OfflineMusicDownloads.shared.dismissCompletion(id)
         if downloadNotice?.id == id { downloadNotice = nil }
     }
 
@@ -235,6 +236,7 @@ final class AudioLibrary: ObservableObject {
                 guard let result = notification.object as? OfflineMusicDownloads.Completion else { return }
                 self?.downloadFinished(result)
             }
+        if let saved = OfflineMusicDownloads.shared.savedCompletion { downloadFinished(saved) }
         Task { [weak self] in
             let active = await OfflineMusicDownloads.shared.activeTrackIDs()
             guard let self else { return }
@@ -246,16 +248,22 @@ final class AudioLibrary: ObservableObject {
         finishedSinceLaunch.insert(result.track.id)
         downloading.remove(result.track.id)
         if result.succeeded { reload() }
-        downloadNotice = DownloadNotice(title: result.track.title, succeeded: result.succeeded)
+        downloadNotice = DownloadNotice(id: result.id, title: result.track.title, succeeded: result.succeeded)
     }
 
-    func saveBrowserDownload(_ location: URL, suggestedName: String) {
+    func saveBrowserDownload(_ location: URL, suggestedName: String, finished: @escaping () -> Void) {
         Task {
+            defer { finished() }
             do {
                 let (song, duration) = try await OfflineMusicFiles.saveBrowserFile(location, suggestedName: suggestedName)
                 reload()
                 downloadNotice = DownloadNotice(title: song.title, succeeded: true)
-                _ = try? await LyricsClient().lyrics(for: song, duration: duration)
+                do {
+                    _ = try await LyricsClient().lyrics(for: song, duration: duration)
+                } catch {
+                    try? await Task.sleep(for: .seconds(3))
+                    _ = try? await LyricsClient().lyrics(for: song, duration: duration)
+                }
             } catch {
                 reportBrowserDownloadFailure(suggestedName)
             }
@@ -410,9 +418,14 @@ final class AudioLibrary: ObservableObject {
         } else {
             stopStream()
             pausePlayback()
-            if let local = songs.first(where: { !$0.isDemo }) ?? songs.first {
+            if let local = songs.first(where: { !$0.isDemo }) ?? songs.first, load(local) {
                 selectLocalContext(local, from: songs)
-                load(local)
+            } else {
+                selected = nil
+                time = 0
+                duration = 0
+                publishesNowPlaying = false
+                systemPlayer.clear()
             }
         }
     }

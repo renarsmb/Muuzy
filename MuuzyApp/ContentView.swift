@@ -155,6 +155,7 @@ struct ContentView: View {
         .onChange(of: downloadBrowser.downloadCount) { _, _ in showingDownloadBrowser = false }
         .sheet(isPresented: $showingDownloadBrowser) {
             MusicDownloadBrowserView(browser: downloadBrowser)
+                .modifier(DownloadToast(audio: audio))
         }
         .onChange(of: audio.selected?.id) { _, _ in seeking = false }
         .fullScreenCover(isPresented: $customization) { themeEditor }
@@ -816,8 +817,13 @@ struct ContentView: View {
                 Spacer()
                 Button("Download Browser", systemImage: "safari") {
                     let library = audio
-                    downloadBrowser.onDownload = { [weak library] url, name in
-                        library?.saveBrowserDownload(url, suggestedName: name)
+                    downloadBrowser.onDownload = { [weak library] url, name, finished in
+                        if let library {
+                            library.saveBrowserDownload(url, suggestedName: name, finished: finished)
+                        } else {
+                            try? FileManager.default.removeItem(at: url)
+                            finished()
+                        }
                     }
                     downloadBrowser.onFailure = { [weak library] name in library?.reportBrowserDownloadFailure(name) }
                     showingDownloadBrowser = true
