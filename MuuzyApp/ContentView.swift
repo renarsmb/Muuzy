@@ -86,7 +86,7 @@ struct ContentView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .title) private var wordmarkSize = 39.0
+    @ScaledMetric(relativeTo: .title) private var wordmarkHeight = 39.0
     @StateObject private var audio = AudioLibrary()
     @StateObject private var playerLyrics = PlayerLyrics()
     @StateObject private var downloadBrowser = MusicDownloadBrowser()
@@ -197,9 +197,11 @@ struct ContentView: View {
 
     private var header: some View {
         HStack {
-            Text("Muuzy")
-                .font(.system(size: wordmarkSize, weight: .black, design: .rounded))
-                .tracking(-1.5)
+            Image("MuuzyWordmark")
+                .resizable()
+                .scaledToFit()
+                .frame(height: min(wordmarkHeight, 56))
+                .accessibilityLabel("Muuzy")
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
