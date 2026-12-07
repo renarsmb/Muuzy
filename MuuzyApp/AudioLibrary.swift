@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import Foundation
+import UIKit
 
 struct LocalSong: Identifiable {
     let url: URL
@@ -57,6 +58,17 @@ final class AudioLibrary: ObservableObject {
             publishNowPlaying()
         }
     }
+
+    private struct PlaybackBookmark: Codable {
+        let song: RecentTrack
+        let position: TimeInterval
+        let duration: TimeInterval
+    }
+
+    private static let bookmarkKey = "muuzy.playbackBookmark"
+    private var lastBookmarkWrite = Date.distantPast
+    private var restoringStreamPosition: TimeInterval?
+    private var applyingStreamPosition = false
 
     private static let historyKey = "muuzy.recentTracks"
 
@@ -129,12 +141,39 @@ final class AudioLibrary: ObservableObject {
             recentTracks = history
         }
         reload()
-        if let first = songs.first {
+        if !restoreBookmark(), let first = songs.first {
             selectLocalContext(first, from: songs)
             load(first)
         }
         observeAudioSession()
         observeDownloads()
+    }
+
+    private func restoreBookmark() -> Bool {
+        guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey),
+              let bookmark = try? JSONDecoder().decode(PlaybackBookmark.self, from: data) else { return false }
+        if let song = songs.first(where: { $0.libraryKey == bookmark.song.id }), load(song) {
+            selectLocalContext(song, from: songs)
+            seek(to: bookmark.position)
+            return true
+        }
+        guard !offlineMode, let track = bookmark.song.catalogTrack else { return false }
+        let song = catalogSong(track)
+        selected = song
+        duration = max(0, bookmark.duration)
+        time = min(max(0, bookmark.position), duration)
+        playbackQueue.setContext([.init(song: song)], at: 0)
+        return true
+    }
+
+    private func saveBookmark(force: Bool = false) {
+        guard !isPreview, let selected,
+              force || Date().timeIntervalSince(lastBookmarkWrite) >= 2 else { return }
+        let bookmark = PlaybackBookmark(song: RecentTrack(selected), position: time, duration: duration)
+        if let data = try? JSONEncoder().encode(bookmark) {
+            lastBookmarkWrite = Date()
+            UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
+        }
     }
 
     var availableRecents: [RecentTrack] {
@@ -318,6 +357,57 @@ final class AudioLibrary: ObservableObject {
         }
     }
 
+    func deleteSong(_ song: LocalSong) {
+        guard !song.isDemo, song.url.isFileURL,
+              songs.contains(where: { $0.id == song.id }) else { return }
+        do {
+            if song.catalogTrack != nil || song.browserDownloadID != nil {
+                let roots = [try OfflineMusicFiles.folder(), try downloadFolder()]
+                let folder = song.url.deletingLastPathComponent()
+                guard roots.contains(where: { root in
+                    root.resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().deletingLastPathComponent().path
+                }) else { throw CocoaError(.fileWriteNoPermission) }
+                try FileManager.default.removeItem(at: folder)
+            } else {
+                try FileManager.default.removeItem(at: song.url)
+            }
+            cancelFade()
+            let key = song.libraryKey
+            let wasSelected = selected?.libraryKey == key
+            playbackQueue.removeSong(key)
+            queueBeforePreview?.removeSong(key)
+            recentTracks.removeAll { $0.id == key }
+            if let data = try? JSONEncoder().encode(recentTracks) {
+                UserDefaults.standard.set(data, forKey: Self.historyKey)
+            }
+            reload()
+            if wasSelected {
+                let wasPlaying = wantsPlayback
+                if let next = nextIndex() {
+                    startEntry(at: next, playing: wasPlaying)
+                } else {
+                    pausePlayback()
+                    stopStream()
+                    player?.disconnect()
+                    player = nil
+                    selected = nil
+                    time = 0
+                    duration = 0
+                    publishesNowPlaying = false
+                    systemPlayer.clear()
+                    UserDefaults.standard.removeObject(forKey: Self.bookmarkKey)
+                    if let first = songs.first {
+                        selectLocalContext(first, from: songs)
+                        load(first)
+                    }
+                }
+            }
+            publishNowPlaying()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     private func copyAudio(_ source: URL) throws {
         let accessed = source.startAccessingSecurityScopedResource()
         defer { if accessed { source.stopAccessingSecurityScopedResource() } }
@@ -405,10 +495,10 @@ final class AudioLibrary: ObservableObject {
     }
 
     private func enforceOfflinePlayback() {
-        guard let stream = streamingPlayer, let selected else { return }
+        guard let selected, !selected.url.isFileURL else { return }
         let wasPlaying = wantsPlayback
         if let position = queuePosition, canPlay(selected) {
-            let elapsed = stream.currentTime().seconds
+            let elapsed = restoringStreamPosition ?? streamingPlayer?.currentTime().seconds ?? time
             startEntry(at: position, playing: false)
             seek(to: elapsed)
             if wasPlaying { resumePlayback() }
@@ -427,6 +517,7 @@ final class AudioLibrary: ObservableObject {
                 publishesNowPlaying = false
                 systemPlayer.clear()
             }
+            saveBookmark(force: true)
         }
     }
 
@@ -556,12 +647,13 @@ final class AudioLibrary: ObservableObject {
             playbackQueue.select(index)
             if playing { resumePlayback() }
             else { pausePlayback() }
+            saveBookmark(force: true)
             return
         }
         pausePlayback()
     }
 
-    private func prepareStream(_ song: LocalSong) {
+    private func prepareStream(_ song: LocalSong, resumeAt position: TimeInterval = 0, knownDuration: TimeInterval = 0) {
         stopStream()
         player?.disconnect()
         player = nil
@@ -573,8 +665,9 @@ final class AudioLibrary: ObservableObject {
         let stream = AVPlayer(playerItem: item)
         streamingPlayer = stream
         selected = song
-        duration = 0
-        time = 0
+        duration = knownDuration
+        time = position
+        restoringStreamPosition = position > 0 ? position : nil
         isPlaying = false
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
             .receive(on: DispatchQueue.main)
@@ -622,6 +715,8 @@ final class AudioLibrary: ObservableObject {
         streamingPlayer?.pause()
         streamingPlayer = nil
         buffering = false
+        restoringStreamPosition = nil
+        applyingStreamPosition = false
     }
 
     private func streamFailed() {
@@ -644,20 +739,28 @@ final class AudioLibrary: ObservableObject {
     }
 
     func resumePlayback() {
-        guard selected != nil else { return }
+        guard let selected else { return }
+        if offlineMode, !selected.url.isFileURL {
+            enforceOfflinePlayback()
+            return
+        }
         wantsPlayback = true
         guard !interrupted else { return }
         do {
             try activateAudioSession()
+            if player == nil, streamingPlayer == nil, !selected.url.isFileURL {
+                let position = time >= duration ? 0 : time
+                prepareStream(selected, resumeAt: position, knownDuration: duration)
+            }
             if let stream = streamingPlayer {
-                if stream.currentItem?.status == .failed, let song = selected {
+                if stream.currentItem?.status == .failed {
                     if let id = playbackQueue.current?.id { failedEntries.remove(id) }
-                    prepareStream(song)
+                    prepareStream(selected)
                 } else if duration > 0, time >= duration {
                     seek(to: 0)
                 }
                 buffering = true
-                streamingPlayer?.play()
+                if restoringStreamPosition == nil { streamingPlayer?.play() }
                 isPlaying = true
             } else if let player {
                 if !engine.isRunning { try engine.start() }
@@ -697,6 +800,7 @@ final class AudioLibrary: ObservableObject {
         mixTicker = nil
         progressTicker = nil
         publishNowPlaying()
+        saveBookmark(force: true)
     }
 
     func stopPlayback() {
@@ -717,10 +821,14 @@ final class AudioLibrary: ObservableObject {
         guard position.isFinite, duration > 0 else { return }
         let target = min(max(position, 0), duration)
         if let stream = streamingPlayer {
+            let restoring = restoringStreamPosition != nil
+            restoringStreamPosition = nil
+            applyingStreamPosition = false
             stream.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                         toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak stream] finished in
                 Task { @MainActor in
                     guard finished, let self, let stream, self.streamingPlayer === stream else { return }
+                    if restoring, self.wantsPlayback, !self.interrupted { stream.play() }
                     self.refresh()
                     self.publishNowPlaying()
                 }
@@ -732,8 +840,11 @@ final class AudioLibrary: ObservableObject {
             // Keep an active deck a sample before EOF so it can complete normally.
             player.currentTime = min(target, player.isPlaying ? max(duration - 0.001, 0) : duration)
             time = player.currentTime
+        } else {
+            time = target
         }
         publishNowPlaying()
+        saveBookmark(force: true)
     }
 
     func step(by offset: Int) {
@@ -769,6 +880,12 @@ final class AudioLibrary: ObservableObject {
     func refresh() {
         if let stream = streamingPlayer {
             let length = stream.currentItem?.duration.seconds ?? 0
+            if let position = restoringStreamPosition {
+                if stream.currentItem?.status == .readyToPlay, length.isFinite, length > 0 {
+                    restoreStreamPosition(position, duration: length, stream: stream)
+                }
+                return
+            }
             let head = stream.currentTime().seconds
             if head.isFinite, abs(time - head) > 0.01 { time = head }
             let waiting = wantsPlayback && stream.timeControlStatus == .waitingToPlayAtSpecifiedRate
@@ -777,10 +894,32 @@ final class AudioLibrary: ObservableObject {
                 duration = length
                 publishNowPlaying()
             }
-            if stream.timeControlStatus == .playing { rememberPlayback() }
+            if stream.timeControlStatus == .playing {
+                rememberPlayback()
+                saveBookmark()
+            }
         } else if let player, player.isPlaying {
             time = player.currentTime
             rememberPlayback()
+            saveBookmark()
+        }
+    }
+
+    private func restoreStreamPosition(_ position: TimeInterval, duration: TimeInterval, stream: AVPlayer) {
+        guard !applyingStreamPosition else { return }
+        applyingStreamPosition = true
+        self.duration = duration
+        let target = position < duration ? position : 0
+        stream.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak stream] _ in
+            Task { @MainActor in
+                guard let self, let stream, self.streamingPlayer === stream, self.applyingStreamPosition else { return }
+                self.applyingStreamPosition = false
+                self.restoringStreamPosition = nil
+                self.time = target
+                if self.wantsPlayback, !self.interrupted { stream.play() }
+                self.publishNowPlaying()
+            }
         }
     }
 
@@ -798,6 +937,12 @@ final class AudioLibrary: ObservableObject {
 
     private func observeAudioSession() {
         let notifications = NotificationCenter.default
+        notifications.publisher(for: UIApplication.willResignActiveNotification)
+            .sink { [weak self] _ in
+                self?.refresh()
+                self?.saveBookmark(force: true)
+            }
+            .store(in: &sessionObservers)
         notifications.publisher(for: AVAudioSession.interruptionNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] notification in self?.handleInterruption(notification) }
@@ -959,6 +1104,7 @@ final class AudioLibrary: ObservableObject {
         mixingInto = nil
         if isPreview { previewStop = min(incoming.duration, incoming.currentTime + 4) }
         publishNowPlaying()
+        saveBookmark(force: true)
     }
 
     private func playerDidFinish(_ finished: MixDeck) {

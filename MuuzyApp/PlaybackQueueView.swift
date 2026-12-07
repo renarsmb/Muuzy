@@ -48,12 +48,7 @@ struct PlaybackQueueView: View {
                 currentSong(song)
             }
 
-            ScrollView {
-                queueContent
-                    .padding(.top, 4)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.interactively)
+            queueContent
 
             searchBar
         }
@@ -116,41 +111,51 @@ struct PlaybackQueueView: View {
     private var queueContent: some View {
         let upcoming = audio.upNext.filter { matches($0.song) }
         let library = query.isEmpty ? [] : audio.songs.filter(matches)
-        return LazyVStack(alignment: .leading, spacing: 7) {
-            sectionTitle("Next in queue")
-            if upcoming.isEmpty {
-                Text(query.isEmpty ? "Search below to add songs from your library." : "No matching songs in the queue.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-            }
-            ForEach(upcoming) { entry in
-                upcomingRow(entry)
-            }
-
-            if !query.isEmpty {
-                sectionTitle("Add from Library")
-                    .padding(.top, 10)
-                if library.isEmpty {
-                    Text("No matching songs in your library.")
+        return List {
+            Group {
+                sectionTitle("Next in queue")
+                if upcoming.isEmpty {
+                    Text(query.isEmpty ? "Search below to add songs from your library." : "No matching songs in the queue.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
                 }
-                ForEach(library) { song in
-                    HStack(spacing: 8) {
-                        songLabel(song)
-                        QueuePlacementMenu(title: song.title) { placement in
-                            audio.enqueue(song, at: placement)
-                            search = ""
-                            searchFocused = false
-                        }
+                ForEach(upcoming) { entry in
+                    upcomingRow(entry)
+                }
+
+                if !query.isEmpty {
+                    sectionTitle("Add from Library")
+                        .padding(.top, 10)
+                    if library.isEmpty {
+                        Text("No matching songs in your library.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
                     }
-                    .padding(.leading, 8)
+                    ForEach(library) { song in
+                        HStack(spacing: 8) {
+                            songLabel(song)
+                            QueuePlacementMenu(title: song.title) { placement in
+                                audio.enqueue(song, at: placement)
+                                search = ""
+                                searchFocused = false
+                            }
+                        }
+                        .padding(.leading, 8)
+                    }
                 }
             }
+            .listRowInsets(EdgeInsets(top: 3, leading: 0, bottom: 3, trailing: 0))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .environment(\.defaultMinListRowHeight, 0)
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -192,6 +197,17 @@ struct PlaybackQueueView: View {
             .accessibilityLabel("Queue options for \(entry.song.title)")
         }
         .padding(.leading, 8)
+        .swipeActions(edge: .leading) {
+            Button("Play Next", systemImage: QueuePlacement.next.symbol) {
+                audio.moveQueued(entry.id, to: .next)
+            }
+            .tint(.indigo)
+        }
+        .swipeActions(edge: .trailing) {
+            Button("Remove", systemImage: "trash", role: .destructive) {
+                audio.removeFromQueue(entry.id)
+            }
+        }
     }
 
     private func songLabel(_ song: LocalSong) -> some View {
@@ -261,5 +277,34 @@ struct PlaybackQueueView: View {
 
     private func matches(_ song: LocalSong) -> Bool {
         query.isEmpty || song.title.localizedStandardContains(query) || song.artist.localizedStandardContains(query)
+    }
+}
+
+struct SongSwipeActions: ViewModifier {
+    @ObservedObject var audio: AudioLibrary
+    let song: LocalSong
+    @State private var confirmingDelete = false
+
+    func body(content: Content) -> some View {
+        content
+            .swipeActions(edge: .leading) {
+                if song.url.isFileURL || !audio.offlineMode {
+                    Button("Add to Queue", systemImage: "text.badge.plus") {
+                        audio.enqueue(song, at: .end)
+                    }
+                    .tint(.indigo)
+                }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if song.url.isFileURL, !song.isDemo {
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        confirmingDelete = true
+                    }
+                }
+            }
+            .confirmationDialog("Delete \(song.title)?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                Button("Delete from iPhone", role: .destructive) { audio.deleteSong(song) }
+                Button("Cancel", role: .cancel) {}
+            }
     }
 }

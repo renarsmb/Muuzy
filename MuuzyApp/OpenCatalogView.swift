@@ -224,6 +224,7 @@ private struct CatalogReleaseView: View {
                                 }
                                 .disabled(audio.offlineMode && !audio.isDownloaded(track))
                             }
+                            .modifier(SongSwipeActions(audio: audio, song: audio.catalogSong(track)))
                         }
                     }
                 }

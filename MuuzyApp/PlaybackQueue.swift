@@ -85,6 +85,16 @@ struct PlaybackQueue {
         }
     }
 
+    mutating func removeSong(_ key: String) {
+        if let position = index {
+            let removedBefore = entries[..<position].filter { $0.song.libraryKey == key }.count
+            let currentRemoved = entries[position].song.libraryKey == key
+            let newPosition = position - removedBefore - (currentRemoved ? 1 : 0)
+            index = newPosition >= 0 ? newPosition : nil
+        }
+        entries.removeAll { $0.song.libraryKey == key }
+    }
+
     func position(after offset: Int, from position: Int? = nil, wraps: Bool) -> Int? {
         guard !entries.isEmpty else { return nil }
         let target = (position ?? index ?? -1) + offset

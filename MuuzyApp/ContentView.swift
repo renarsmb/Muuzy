@@ -275,22 +275,24 @@ struct ContentView: View {
     private func tabPage(_ item: Page) -> some View {
         VStack(spacing: 0) {
             header
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    switch item {
-                    case .home: home
-                    case .library: library
-                    case .search: search
-                    case .profile: profile
+            switch item {
+            case .library:
+                library
+            case .search:
+                search
+            case .home, .profile:
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        if item == .home { home } else { profile }
                     }
+                    .frame(maxWidth: 560)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 560)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 16)
-                .frame(maxWidth: .infinity)
+                .id(item == .home && showingTimeMachine ? "Time Machine" : item.rawValue)
+                .scrollDismissesKeyboard(.interactively)
             }
-            .id(item == .home && showingTimeMachine ? "Time Machine" : item.rawValue)
-            .scrollDismissesKeyboard(.interactively)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if item != .profile { nowPlayingPill }
@@ -493,11 +495,8 @@ struct ContentView: View {
     private var playerPage: some View {
         Group {
             playerCover
+                .overlay(alignment: .topTrailing) { coverBufferingIndicator }
             VStack(alignment: .leading, spacing: 4) {
-                if audio.buffering {
-                    ProgressView("Buffering")
-                        .font(.footnote)
-                }
                 if let incoming = audio.mixingInto {
                     Text("Mixing into \(incoming)")
                         .font(.footnote.weight(.semibold))
@@ -596,6 +595,19 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
+    private var coverBufferingIndicator: some View {
+        if audio.buffering {
+            ProgressView()
+                .accessibilityLabel("Buffering")
+                .tint(.white)
+                .frame(width: 42, height: 42)
+                .playerGlass(cornerRadius: 21, tint: .black.opacity(0.35))
+                .padding(12)
+                .allowsHitTesting(false)
+        }
+    }
+
     private var coverTitle: some View {
         HStack(alignment: .bottom, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
@@ -622,16 +634,18 @@ struct ContentView: View {
         .padding(.vertical, 10)
     }
 
-    @ViewBuilder
     private var playerArtwork: some View {
-        if let track = audio.selected?.catalogTrack {
-            CatalogArtwork(url: track.artworkURL)
-                .frame(maxWidth: .infinity)
-                .frame(height: 228)
-                .clipShape(RoundedRectangle(cornerRadius: 27))
-        } else {
-            deviceFace
+        Group {
+            if let track = audio.selected?.catalogTrack {
+                CatalogArtwork(url: track.artworkURL)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 228)
+                    .clipShape(RoundedRectangle(cornerRadius: 27))
+            } else {
+                deviceFace
+            }
         }
+        .overlay(alignment: .topTrailing) { coverBufferingIndicator }
     }
 
     private var deviceFace: some View {
@@ -762,46 +776,51 @@ struct ContentView: View {
 
     private var library: some View {
         let filtered = audio.songs.filter(libraryFilter.includes)
-        return Group {
-            HStack {
-                Text("Your Library")
-                    .font(.system(.title2, design: .rounded, weight: .black))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button {
-                    importing = true
-                } label: {
-                    Label("Import Audio", systemImage: "plus")
-                }
-                .buttonStyle(PlayerGlassButtonStyle(tint: lavender.opacity(0.16)))
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(LibraryFilter.allCases) { filter in
-                        Button(filter.rawValue) { libraryFilter = filter }
-                            .buttonStyle(PlayerGlassButtonStyle(tint: libraryFilter == filter ? activeGlassTint : nil))
-                            .accessibilityAddTraits(libraryFilter == filter ? .isSelected : [])
+        return List {
+            Group {
+                HStack {
+                    Text("Your Library")
+                        .font(.system(.title2, design: .rounded, weight: .black))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button {
+                        importing = true
+                    } label: {
+                        Label("Import Audio", systemImage: "plus")
                     }
+                    .buttonStyle(PlayerGlassButtonStyle(tint: lavender.opacity(0.16)))
                 }
-                .pairedGlass(spacing: 5)
-                .padding(.vertical, 2)
-            }
 
-            discoveryShortcut("Playlist Mix", symbol: "waveform.path", color: pink) {
-                showingMixes = true
-            }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(LibraryFilter.allCases) { filter in
+                            Button(filter.rawValue) { libraryFilter = filter }
+                                .buttonStyle(PlayerGlassButtonStyle(tint: libraryFilter == filter ? activeGlassTint : nil))
+                                .accessibilityAddTraits(libraryFilter == filter ? .isSelected : [])
+                        }
+                    }
+                    .pairedGlass(spacing: 5)
+                    .padding(.vertical, 2)
+                }
 
-            if filtered.isEmpty {
-                Text(libraryFilter.emptyMessage).foregroundStyle(.secondary)
-            } else {
-                VStack(spacing: 0) {
+                discoveryShortcut("Playlist Mix", symbol: "waveform.path", color: pink) {
+                    showingMixes = true
+                }
+
+                if filtered.isEmpty {
+                    Text(libraryFilter.emptyMessage).foregroundStyle(.secondary)
+                } else {
                     ForEach(filtered) { song in
                         localSongRow(song, source: filtered)
+                            .modifier(SongSwipeActions(audio: audio, song: song))
                     }
                 }
             }
+            .listRowInsets(EdgeInsets(top: 4, leading: 22, bottom: 4, trailing: 22))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
+        .modifier(LibraryListStyle())
     }
 
     private var search: some View {
@@ -809,48 +828,55 @@ struct ContentView: View {
         let localMatches = audio.songs.filter {
             $0.title.localizedStandardContains(query) || $0.artist.localizedStandardContains(query)
         }
-        return Group {
-            HStack {
-                Text("Search")
-                    .font(.title2.bold())
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Download Browser", systemImage: "safari") {
-                    let library = audio
-                    downloadBrowser.onDownload = { [weak library] url, name, finished in
-                        if let library {
-                            library.saveBrowserDownload(url, suggestedName: name, finished: finished)
-                        } else {
-                            try? FileManager.default.removeItem(at: url)
-                            finished()
+        return List {
+            Group {
+                HStack {
+                    Text("Search")
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Download Browser", systemImage: "safari") {
+                        let library = audio
+                        downloadBrowser.onDownload = { [weak library] url, name, finished in
+                            if let library {
+                                library.saveBrowserDownload(url, suggestedName: name, finished: finished)
+                            } else {
+                                try? FileManager.default.removeItem(at: url)
+                                finished()
+                            }
                         }
+                        downloadBrowser.onFailure = { [weak library] name in library?.reportBrowserDownloadFailure(name) }
+                        showingDownloadBrowser = true
                     }
-                    downloadBrowser.onFailure = { [weak library] name in library?.reportBrowserDownloadFailure(name) }
-                    showingDownloadBrowser = true
+                    .buttonStyle(PlayerGlassButtonStyle())
                 }
-                .buttonStyle(PlayerGlassButtonStyle())
-            }
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                TextField("Song, artist, release, or genre", text: $searchQuery)
-                    .submitLabel(.search)
-            }
-            .padding(13)
-            .playerGlass(cornerRadius: 22)
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    TextField("Song, artist, release, or genre", text: $searchQuery)
+                        .submitLabel(.search)
+                }
+                .padding(13)
+                .playerGlass(cornerRadius: 22)
 
-            if query.isEmpty, !audio.offlineMode {
-                genreGrid
-            }
-            if !query.isEmpty && !localMatches.isEmpty {
-                Text("From your library").font(.headline).accessibilityAddTraits(.isHeader)
-                ForEach(localMatches) { song in
-                    localSongRow(song, source: localMatches)
+                if query.isEmpty, !audio.offlineMode {
+                    genreGrid
                 }
+                if !query.isEmpty && !localMatches.isEmpty {
+                    Text("From your library").font(.headline).accessibilityAddTraits(.isHeader)
+                    ForEach(localMatches) { song in
+                        localSongRow(song, source: localMatches)
+                            .modifier(SongSwipeActions(audio: audio, song: song))
+                    }
+                }
+                if !audio.offlineMode || !query.isEmpty { OpenCatalogView(audio: audio, query: query) }
             }
-            if !audio.offlineMode || !query.isEmpty { OpenCatalogView(audio: audio, query: query) }
+            .listRowInsets(EdgeInsets(top: 4, leading: 22, bottom: 4, trailing: 22))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
+        .modifier(LibraryListStyle())
     }
 
     private var genreGrid: some View {
@@ -1063,5 +1089,16 @@ private struct PlayerRoutePicker: UIViewRepresentable {
     func updateUIView(_ view: AVRoutePickerView, context: Context) {
         view.tintColor = colorScheme == .dark ? .white : .black
         view.activeTintColor = .systemPurple
+    }
+}
+
+
+private struct LibraryListStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .listRowSpacing(4)
     }
 }
