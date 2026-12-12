@@ -49,6 +49,8 @@ struct LyricsView: View {
     let tint: Color
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ScaledMetric(relativeTo: .title) private var lyricSize = 33.0
     @State private var following = true
 
     var body: some View {
@@ -113,32 +115,44 @@ struct LyricsView: View {
             .playerGlass(cornerRadius: 28)
         } else {
             syncedSheet(lyrics)
-                .playerGlass(cornerRadius: 28)
         }
     }
 
     private func syncedSheet(_ lyrics: SongLyrics) -> some View {
+        let lines = lyrics.lines.filter { !$0.text.isEmpty }
         let active = lyrics.activeLine(at: audio.time)?.id
+        let activeIndex = lines.firstIndex { $0.id == active }
         return GeometryReader { geometry in
             ScrollViewReader { reader in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(lyrics.lines) { line in
-                            if !line.text.isEmpty {
-                                lyricButton(line, isActive: line.id == active)
-                                    .id(line.id)
-                            }
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                            lyricButton(line, isActive: line.id == active,
+                                        distance: activeIndex.map { abs($0 - index) } ?? 0)
+                                .id(line.id)
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.top, 12)
-                    .padding(.bottom, geometry.size.height * 0.55)
+                    .padding(.horizontal, 12)
                 }
-                .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in
-                    if following { following = false }
-                })
-                .onChange(of: active, initial: true) { _, line in
-                    if following { scroll(to: line, in: reader) }
+                .contentMargins(.vertical, geometry.size.height * 0.48, for: .scrollContent)
+                .scrollIndicators(.hidden)
+                .onScrollPhaseChange { _, phase in
+                    if phase == .interacting { following = false }
+                }
+                .onChange(of: active, initial: true) { previous, line in
+                    if following { scroll(to: line, in: reader, animated: previous != nil && previous != line) }
+                }
+                .mask {
+                    if reduceTransparency {
+                        Rectangle()
+                    } else {
+                        LinearGradient(stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: 0.12),
+                            .init(color: .black, location: 0.84),
+                            .init(color: .clear, location: 1)
+                        ], startPoint: .top, endPoint: .bottom)
+                    }
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if !following {
@@ -160,20 +174,24 @@ struct LyricsView: View {
         }
     }
 
-    private func lyricButton(_ line: SongLyrics.Line, isActive: Bool) -> some View {
-        Button {
+    private func lyricButton(_ line: SongLyrics.Line, isActive: Bool, distance: Int) -> some View {
+        let isFocused = isActive || !following
+        let emphasis = isActive ? 1.0 : (following && distance > 1 ? 0.42 : 0.68)
+        return Button {
             following = true
             audio.seek(to: line.start)
         } label: {
             beatText(line, isActive: isActive)
-                .font(.system(.title, design: .rounded, weight: .heavy))
-                .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                .font(.system(size: lyricSize, weight: .bold, design: .rounded))
+                .foregroundStyle(.primary)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(isActive ? tint : Color.clear, in: RoundedRectangle(cornerRadius: 18))
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isActive)
+                .padding(.vertical, 6)
+                .opacity(reduceTransparency ? max(emphasis, 0.72) : emphasis)
+                .blur(radius: (isFocused || distance < 3 || reduceTransparency) ? 0 : 1)
+                .scaleEffect(isActive || reduceMotion ? 1 : 0.97, anchor: .leading)
+                .shadow(color: isActive ? tint.opacity(0.28) : .clear, radius: 11)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: emphasis)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -185,18 +203,20 @@ struct LyricsView: View {
         let beats = line.beats ?? []
         guard isActive, !beats.isEmpty else { return Text(verbatim: line.text) }
         let words = line.text.split(whereSeparator: \.isWhitespace)
-        let elapsed = beats.filter { $0 <= audio.time }.count
         var text = AttributedString()
         for (index, word) in words.enumerated() {
             var part = AttributedString((index == 0 ? "" : " ") + String(word))
-            part.foregroundColor = index < elapsed ? Color.primary : Color.secondary
+            if beats.indices.contains(index) {
+                let progress = min(1, max(0, (audio.time - beats[index]) / 0.22))
+                part.foregroundColor = Color.primary.opacity(0.45 + 0.55 * progress)
+            }
             text += part
         }
         return Text(text)
     }
 
-    private func scroll(to id: Int?, in reader: ScrollViewProxy) {
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.4)) {
+    private func scroll(to id: Int?, in reader: ScrollViewProxy, animated: Bool = true) {
+        withAnimation(reduceMotion || !animated ? nil : .smooth(duration: 0.56, extraBounce: 0)) {
             if let id { reader.scrollTo(id, anchor: .center) }
         }
     }

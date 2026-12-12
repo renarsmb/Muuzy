@@ -38,6 +38,7 @@ struct RecentTrack: Identifiable, Codable {
 final class AudioLibrary: ObservableObject {
     @Published private(set) var songs: [LocalSong] = []
     @Published private(set) var selected: LocalSong?
+    @Published private(set) var trackStep = 0
     @Published private(set) var isPlaying = false
     @Published private(set) var time: TimeInterval = 0
     @Published private(set) var duration: TimeInterval = 0
@@ -264,6 +265,10 @@ final class AudioLibrary: ObservableObject {
         } else if let track = recent.catalogTrack {
             playOpenTrack(track, queue: [track])
         }
+    }
+
+    func songForRecentArtwork(_ recent: RecentTrack) -> LocalSong? {
+        songs.first { $0.libraryKey == recent.id } ?? recent.catalogTrack.map(catalogSong)
     }
 
     private func rememberPlayback() {
@@ -1027,13 +1032,18 @@ final class AudioLibrary: ObservableObject {
 
     func step(by offset: Int) {
         if offset < 0, time > 3 {
+            trackStep -= 1
             seek(to: 0)
             return
         }
         guard let target = nextIndex(offset: offset, skippingFailed: false) else {
-            if offset < 0 { seek(to: 0) }
+            if offset < 0 {
+                trackStep -= 1
+                seek(to: 0)
+            }
             return
         }
+        trackStep += offset
         resetOneTimeRepeat()
         failedEntries.remove(playbackQueue.entries[target].id)
         startEntry(at: target, playing: wantsPlayback || !publishesNowPlaying)

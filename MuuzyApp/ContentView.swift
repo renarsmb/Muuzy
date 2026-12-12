@@ -45,30 +45,6 @@ struct ContentView: View {
         }
     }
 
-    private enum LibraryFilter: String, CaseIterable, Identifiable {
-        case all = "All"
-        case downloads = "Downloads"
-        case files = "Files"
-
-        var id: Self { self }
-
-        func includes(_ song: LocalSong) -> Bool {
-            switch self {
-            case .all: true
-            case .downloads: song.catalogTrack != nil || song.browserDownloadID != nil
-            case .files: song.catalogTrack == nil && song.browserDownloadID == nil
-            }
-        }
-
-        var emptyMessage: String {
-            switch self {
-            case .all: "Import audio or download a track from Search."
-            case .downloads: "Download tracks from Search to listen offline."
-            case .files: "Import songs from the Files app."
-            }
-        }
-    }
-
     private struct BrowseGenre: Identifiable {
         let title: String
         let symbol: String
@@ -92,6 +68,7 @@ struct ContentView: View {
     @StateObject private var playerLyrics = PlayerLyrics()
     @StateObject private var downloadBrowser = MusicDownloadBrowser()
     @StateObject private var mixStore = PlaylistMixStore()
+    @Namespace private var playerTransition
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("muuzy.spotdl.address") private var managerAddress = ""
     @State private var managerStatus: ManagerConnectionStatus = .checking
@@ -110,12 +87,20 @@ struct ContentView: View {
     @State private var editingLyrics: LocalSong?
     @State private var showingDownloadBrowser = false
     @State private var stageArtwork: UIImage?
+    @State private var previousStageArtwork: UIImage?
+    @State private var artworkPosition: CGFloat = 0
+    @State private var artworkStart: CGFloat = -1
+    @State private var artworkDirection: CGFloat = 1
+    @State private var displayedTrackStep = 0
+    @State private var playerFooterHeight: CGFloat = 66
     @State private var searchQuery = ""
-    @State private var libraryFilter: LibraryFilter = .all
+    @State private var showingDownloads = false
+    @State private var downloadedSongQuery = ""
     @State private var showingStagePicker = false
     @State private var showingEraSettings = false
     @State private var importing = false
     @State private var showingMixes = false
+    @State private var openedPlaylist: UUID?
     @State private var seeking = false
     @State private var seekPosition: Double = 0
 
@@ -195,18 +180,24 @@ struct ContentView: View {
             seeking = false
             showingLyrics = false
             stageArtwork = nil
-        }) { playerOverlay }
+            previousStageArtwork = nil
+        }) {
+            if reduceMotion {
+                playerOverlay
+            } else {
+                playerOverlay.navigationTransition(.zoom(sourceID: page, in: playerTransition))
+            }
+        }
         .sheet(isPresented: $showingSongManagement) { ManageSongsView(audio: audio) }
         .sheet(isPresented: $showingSpotDL) { SpotDLView(audio: audio, managerStatus: $managerStatus) }
         .sheet(isPresented: $showingEraSettings) { eraSettings }
-        .sheet(isPresented: $showingMixes) {
-            PlaylistMixView(store: mixStore, audio: audio) { showingMixes = false }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) {
-            switch $0 {
-            case .success(let urls): audio.importAudio(urls)
-            case .failure(let error): audio.error = error.localizedDescription
+        .sheet(isPresented: $showingMixes, onDismiss: { openedPlaylist = nil }) {
+            PlaylistMixView(store: mixStore, audio: audio, initialPlaylist: openedPlaylist) {
+                showingMixes = false
             }
+        }
+        .sheet(isPresented: $showingDownloads, onDismiss: { downloadedSongQuery = "" }) {
+            downloadedSongs
         }
         .alert("Audio Error", isPresented: Binding(
             get: { audio.error != nil },
@@ -236,7 +227,7 @@ struct ContentView: View {
         .padding(.vertical, 8)
     }
 
-    private var nowPlayingPill: some View {
+    private func nowPlayingPill(for tab: Page) -> some View {
         HStack(spacing: 10) {
             Button {
                 showingPlayer = true
@@ -290,9 +281,15 @@ struct ContentView: View {
         .padding(.trailing, 6)
         .padding(.vertical, 4)
         .playerGlass(cornerRadius: 26, tint: lavender.opacity(0.13))
+        .matchedTransitionSource(id: tab, in: playerTransition) {
+            $0.clipShape(RoundedRectangle(cornerRadius: 26))
+        }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 16).onEnded { drag in
-                if Self.opensPlayer(for: drag.translation) { showingPlayer = true }
+            DragGesture(minimumDistance: 12).onEnded { drag in
+                if Self.opensPlayer(for: drag.translation)
+                    || (drag.translation.height < -12 && Self.opensPlayer(for: drag.predictedEndTranslation)) {
+                    showingPlayer = true
+                }
             }
         )
         .frame(maxWidth: 560)
@@ -323,13 +320,23 @@ struct ContentView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if item != .profile { nowPlayingPill }
+            if item != .profile { nowPlayingPill(for: item) }
         }
         .background { pageBackground.ignoresSafeArea() }
     }
 
     private static func opensPlayer(for translation: CGSize) -> Bool {
         translation.height <= -28 && -translation.height > abs(translation.width)
+    }
+
+    private struct PlayerArtworkRequest: Hashable {
+        let lookup: ArtworkLookup?
+        let trackStep: Int
+    }
+
+    private var slidingArtwork: PlayerArtworkSlide {
+        PlayerArtworkSlide(image: stageArtwork, previous: previousStageArtwork, position: artworkPosition,
+                           start: artworkStart, direction: artworkDirection)
     }
 
     private var home: some View {
@@ -368,7 +375,8 @@ struct ContentView: View {
                             Button {
                                 audio.playRecent(track)
                             } label: {
-                                songRow(track.title, detail: track.artist, icon: "play.fill")
+                                songRow(track.title, detail: track.artist, icon: "play.fill",
+                                        artwork: audio.songForRecentArtwork(track))
                             }
                             .buttonStyle(.plain)
                         }
@@ -413,9 +421,15 @@ struct ContentView: View {
                                          revision: audio.lyricsRevision)
         let song = audio.selected
         let online = !audio.offlineMode
-        let artworkLookup = song.map { ArtworkLookup($0, online: online) }
+        let artworkRequest = PlayerArtworkRequest(lookup: song.map { ArtworkLookup($0, online: online) },
+                                                  trackStep: audio.trackStep)
         return VStack(spacing: 5) {
-            HStack {
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(.white.opacity(0.35))
+                    .frame(width: 34, height: 5)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .accessibilityHidden(true)
                 Button {
                     showingPlayer = false
                 } label: {
@@ -426,7 +440,6 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close Now Playing")
-                Spacer()
             }
             .padding(.horizontal, 22)
             .padding(.top, 5)
@@ -449,6 +462,7 @@ struct ContentView: View {
 
                 transportControls
                     .padding(.horizontal, 22)
+                    .padding(.bottom, playerFooterHeight)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
@@ -457,12 +471,21 @@ struct ContentView: View {
                     .frame(maxWidth: 560)
                     .padding(.horizontal, 20)
                     .padding(.top, 5)
-                    .padding(.bottom, 14)
                     .frame(maxWidth: .infinity)
                 }
+                .contentMargins(.bottom, playerFooterHeight + 14, for: .scrollContent)
                 .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.always)
+                .onScrollPhaseChange { oldPhase, newPhase, context in
+                    let top = context.geometry.contentOffset.y + context.geometry.contentInsets.top
+                    if oldPhase == .interacting, newPhase != .interacting, top < -45, !seeking {
+                        showingPlayer = false
+                    }
+                }
             }
 
+        }
+        .overlay(alignment: .bottom) {
             HStack(spacing: 12) {
                 Menu {
                     Picker("Repeat", selection: $audio.repeatMode) {
@@ -493,8 +516,26 @@ struct ContentView: View {
             .pairedGlass(spacing: 6)
             .padding(.horizontal, 14)
             .padding(.bottom, 8)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { playerFooterHeight = $0 }
+            .background(alignment: .bottom) {
+                Rectangle()
+                    .fill(.regularMaterial)
+                    .frame(height: playerFooterHeight + 32)
+                    .mask {
+                        VStack(spacing: 0) {
+                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                                .frame(height: 32)
+                            Rectangle()
+                        }
+                    }
+                    .frame(height: playerFooterHeight, alignment: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+            }
         }
-        .background { PlayerStageBackdrop(stage: playerStage, artwork: stageArtwork) }
+        .background { PlayerStageBackdrop(stage: playerStage, artwork: slidingArtwork) }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showingQueue) {
             PlaybackQueueView(audio: audio, tint: lavender)
@@ -510,11 +551,24 @@ struct ContentView: View {
         .task(id: lookup) {
             await playerLyrics.load(lookup, song: audio.selected, duration: audio.duration)
         }
-        .task(id: artworkLookup) {
-            stageArtwork = nil
-            guard let song, let data = await AlbumArtwork.shared.data(for: song, online: online),
-                  !Task.isCancelled else { return }
-            stageArtwork = PlayerStageBackdrop.thumbnail(from: data)
+        .task(id: artworkRequest) {
+            var incoming: UIImage?
+            if let song, let data = await AlbumArtwork.shared.data(for: song, online: online) {
+                incoming = PlayerStageBackdrop.thumbnail(from: data)
+            }
+            guard !Task.isCancelled else { return }
+            artworkDirection = artworkRequest.trackStep < displayedTrackStep ? -1 : 1
+            displayedTrackStep = artworkRequest.trackStep
+            artworkStart = artworkPosition
+            let destination = artworkPosition + 1
+            let animation: Animation? = reduceMotion || stageArtwork == nil ? nil : .smooth(duration: 0.44)
+            withAnimation(animation) {
+                previousStageArtwork = stageArtwork
+                stageArtwork = incoming
+                artworkPosition = destination
+            } completion: {
+                if artworkPosition == destination { previousStageArtwork = nil }
+            }
         }
     }
 
@@ -633,19 +687,11 @@ struct ContentView: View {
             Color.clear
                 .aspectRatio(playerStage == .immersive ? 1.07 : 1, contentMode: .fit)
                 .overlay {
-                    if let stageArtwork {
-                        if playerStage != .immersive {
-                            GeometryReader { geometry in
-                                Image(uiImage: stageArtwork)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: geometry.size.width, height: geometry.size.height)
-                                    .clipped()
-                            }
-                            .accessibilityHidden(true)
-                        }
-                    } else {
+                    if stageArtwork == nil {
                         deviceFace
+                    }
+                    if playerStage != .immersive {
+                        slidingArtwork
                     }
                 }
                 .overlay(alignment: .bottom) {
@@ -834,52 +880,63 @@ struct ContentView: View {
     }
 
     private var library: some View {
-        let filtered = audio.songs.filter(libraryFilter.includes)
-        return List {
-            Group {
-                HStack {
-                    Text("Your Library")
-                        .font(.system(.title2, design: .rounded, weight: .black))
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Button {
-                        importing = true
-                    } label: {
-                        Label("Import Audio", systemImage: "plus")
-                    }
-                    .buttonStyle(PlayerGlassButtonStyle(tint: lavender.opacity(0.16)))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                discoveryShortcut("Downloaded Songs", symbol: "arrow.down.circle.fill", color: lavender) {
+                    showingDownloads = true
                 }
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(LibraryFilter.allCases) { filter in
-                            Button(filter.rawValue) { libraryFilter = filter }
-                                .buttonStyle(PlayerGlassButtonStyle(tint: libraryFilter == filter ? activeGlassTint : nil))
-                                .accessibilityAddTraits(libraryFilter == filter ? .isSelected : [])
-                        }
-                    }
-                    .pairedGlass(spacing: 5)
-                    .padding(.vertical, 2)
-                }
-
-                discoveryShortcut("Playlist Mix", symbol: "waveform.path", color: pink) {
+                PlaylistMixGrid(store: mixStore, audio: audio, heading: "Playlists") { id in
+                    openedPlaylist = id
                     showingMixes = true
                 }
+            }
+            .frame(maxWidth: 620)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity)
+        }
+    }
 
-                if filtered.isEmpty {
-                    Text(libraryFilter.emptyMessage).foregroundStyle(.secondary)
-                } else {
-                    ForEach(filtered) { song in
-                        localSongRow(song, source: filtered)
-                            .modifier(SongSwipeActions(audio: audio, song: song))
-                    }
+    private var downloadedSongs: some View {
+        let songs = audio.songs
+        let filtered = songs.filter {
+            downloadedSongQuery.isEmpty || $0.title.localizedStandardContains(downloadedSongQuery)
+                || $0.artist.localizedStandardContains(downloadedSongQuery)
+        }
+        return NavigationStack {
+            List(filtered) { song in
+                localSongRow(song, source: songs)
+                    .modifier(SongSwipeActions(audio: audio, song: song))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+            .modifier(LibraryListStyle())
+            .background { pageBackground.ignoresSafeArea() }
+            .overlay {
+                if songs.isEmpty {
+                    ContentUnavailableView("No downloaded songs", systemImage: "arrow.down.circle",
+                                           description: Text("Download music in Search or import audio from Files."))
+                } else if filtered.isEmpty {
+                    ContentUnavailableView.search(text: downloadedSongQuery)
                 }
             }
-            .listRowInsets(EdgeInsets(top: 4, leading: 22, bottom: 4, trailing: 22))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+            .searchable(text: $downloadedSongQuery, prompt: "Search songs or artists")
+            .navigationTitle("Downloaded Songs")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { showingDownloads = false }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Import Audio", systemImage: "plus") { importing = true }
+                }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) {
+                switch $0 {
+                case .success(let urls): audio.importAudio(urls)
+                case .failure(let error): audio.error = error.localizedDescription
+                }
+            }
         }
-        .modifier(LibraryListStyle())
     }
 
     private var search: some View {
@@ -1073,12 +1130,17 @@ struct ContentView: View {
         .accessibilityHint("Searches for the track in Muuzy")
     }
 
-    private func songRow(_ title: String, detail: String, icon: String) -> some View {
+    private func songRow(_ title: String, detail: String, icon: String, artwork: LocalSong? = nil) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "music.note")
-                .foregroundStyle(.primary)
+            Group {
+                if let artwork {
+                    SongArtwork(song: artwork, online: !audio.offlineMode) { songRowPlaceholder }
+                } else {
+                    songRowPlaceholder
+                }
+            }
                 .frame(width: 43, height: 43)
-                .background(lavender.opacity(0.27), in: RoundedRectangle(cornerRadius: 13))
+                .clipShape(RoundedRectangle(cornerRadius: 13))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
@@ -1091,6 +1153,13 @@ struct ContentView: View {
         }
         .padding(11)
         .playerGlass(cornerRadius: 22, interactive: true)
+    }
+
+    private var songRowPlaceholder: some View {
+        Image(systemName: "music.note")
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(lavender.opacity(0.27))
     }
 
     private var eraSettings: some View {

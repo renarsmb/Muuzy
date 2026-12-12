@@ -18,7 +18,7 @@ enum PlayerStage: Int, CaseIterable, Identifiable {
 
 struct PlayerStageBackdrop: View {
     let stage: PlayerStage
-    let artwork: UIImage?
+    let artwork: PlayerArtworkSlide
 
     static let base = Color(white: 0.095)
 
@@ -26,16 +26,13 @@ struct PlayerStageBackdrop: View {
         GeometryReader { geometry in
             ZStack(alignment: .top) {
                 Self.base
-                if let artwork, stage != .cover {
+                if artwork.hasImage, stage != .cover {
                     let width = geometry.size.width
                     let height = geometry.size.height
                     let immersive = stage == .immersive
                     let panelHeight = immersive ? min(height, min(width, 520) + 155) : height
-                    Image(uiImage: artwork)
-                        .resizable()
-                        .scaledToFill()
+                    artwork
                         .frame(width: width, height: panelHeight, alignment: .top)
-                        .clipped()
                         .blur(radius: immersive ? 0 : 44, opaque: true)
                         .overlay {
                             LinearGradient(stops: [
@@ -62,6 +59,52 @@ struct PlayerStageBackdrop: View {
                 kCGImageSourceThumbnailMaxPixelSize: 1280
               ] as CFDictionary) else { return nil }
         return UIImage(cgImage: image)
+    }
+}
+
+struct PlayerArtworkSlide: View, Animatable {
+    let image: UIImage?
+    let previous: UIImage?
+    var position: CGFloat
+    let start: CGFloat
+    let direction: CGFloat
+
+    var hasImage: Bool { image != nil || previous != nil }
+
+    var animatableData: CGFloat {
+        get { position }
+        set { position = newValue }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let progress = min(1, max(0, position - start))
+            let size = geometry.size
+            let travel = size.width * 0.3 * direction
+            ZStack {
+                if let previous, progress < 1 {
+                    cover(previous, size: size)
+                        .offset(x: -travel * progress)
+                        .opacity(1 - progress)
+                }
+                if let image {
+                    cover(image, size: size)
+                        .offset(x: travel * (1 - progress))
+                        .opacity(progress)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipped()
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func cover(_ image: UIImage, size: CGSize) -> some View {
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .clipped()
     }
 }
 

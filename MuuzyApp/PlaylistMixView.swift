@@ -5,51 +5,159 @@ struct PlaylistMixView: View {
     @ObservedObject var audio: AudioLibrary
     var onPlay: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var newName = ""
-    @State private var creating = false
+    @State private var path: [UUID]
+
+    init(store: PlaylistMixStore, audio: AudioLibrary, initialPlaylist: UUID? = nil, onPlay: @escaping () -> Void) {
+        self.store = store
+        self.audio = audio
+        self.onPlay = onPlay
+        _path = State(initialValue: initialPlaylist.map { [$0] } ?? [])
+    }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if store.playlists.isEmpty {
-                    ContentUnavailableView("No playlists", systemImage: "music.note.list",
-                                           description: Text("Create a playlist to mix songs from your library."))
-                }
-                ForEach($store.playlists) { $playlist in
-                    NavigationLink {
-                        PlaylistEditor(playlist: $playlist, audio: audio, onPlay: onPlay) { copy in
-                            store.playlists.append(copy)
+        NavigationStack(path: $path) {
+            ScrollView {
+                PlaylistMixGrid(store: store, audio: audio) { path.append($0) }
+                    .frame(maxWidth: 620)
+                    .padding(16)
+                    .frame(maxWidth: .infinity)
+            }
+            .navigationTitle("Playlist Mix")
+            .navigationDestination(for: UUID.self) { id in
+                if let playlist = store.playlists.first(where: { $0.id == id }) {
+                    PlaylistEditor(playlist: Binding(
+                        get: { store.playlists.first { $0.id == id } ?? playlist },
+                        set: { updated in
+                            guard let index = store.playlists.firstIndex(where: { $0.id == id }) else { return }
+                            store.playlists[index] = updated
                         }
-                    } label: {
-                        Label(playlist.name, systemImage: "music.note.list")
+                    ), audio: audio, onPlay: onPlay) { copy in
+                        store.playlists.append(copy)
                     }
                 }
-                .onDelete { store.playlists.remove(atOffsets: $0) }
             }
-            .glassListBackground()
-            .navigationTitle("Playlist Mix")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        newName = ""
-                        creating = true
-                    } label: {
-                        Label("New Playlist", systemImage: "plus")
+            }
+        }
+    }
+}
+
+struct PlaylistMixGrid: View {
+    @ObservedObject var store: PlaylistMixStore
+    @ObservedObject var audio: AudioLibrary
+    var heading: String? = nil
+    var onOpen: (UUID) -> Void
+    @State private var newName = ""
+    @State private var creating = false
+    @State private var deleting: PlaylistMix?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                if let heading {
+                    Text(heading).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                }
+                Button("New Playlist", systemImage: "plus") {
+                    newName = ""
+                    creating = true
+                }
+                .buttonStyle(PlayerGlassButtonStyle())
+            }
+            if store.playlists.isEmpty {
+                ContentUnavailableView("No playlists", systemImage: "music.note.list",
+                                       description: Text("Create a playlist to mix songs from your library."))
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], spacing: 12) {
+                ForEach(store.playlists) { playlist in
+                    Button { onOpen(playlist.id) } label: {
+                        MixGridTile(title: playlist.name, symbol: "music.note.list",
+                                    song: cover(for: playlist), online: !audio.offlineMode)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            deleting = playlist
+                        } label: {
+                            Label("Delete Playlist", systemImage: "trash")
+                        }
                     }
                 }
             }
-            .alert("New Playlist", isPresented: $creating) {
-                TextField("Playlist name", text: $newName)
-                Button("Cancel", role: .cancel) {}
-                Button("Create") {
-                    let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !name.isEmpty { store.playlists.append(PlaylistMix(name: name)) }
-                }
+        }
+        .alert("New Playlist", isPresented: $creating) {
+            TextField("Playlist name", text: $newName)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") {
+                let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { return }
+                let playlist = PlaylistMix(name: name)
+                store.playlists.append(playlist)
+                onOpen(playlist.id)
             }
         }
+        .confirmationDialog("Delete Playlist?", isPresented: Binding(
+            get: { deleting != nil },
+            set: { if !$0 { deleting = nil } }
+        ), titleVisibility: .visible, presenting: deleting) { playlist in
+            Button("Delete \(playlist.name)", role: .destructive) {
+                store.playlists.removeAll { $0.id == playlist.id }
+            }
+        }
+    }
+
+    private func cover(for playlist: PlaylistMix) -> LocalSong? {
+        for entry in playlist.entries {
+            if let song = audio.songs.first(where: { $0.libraryKey == entry.songKey }) { return song }
+        }
+        return nil
+    }
+}
+
+private struct MixGridTile: View {
+    let title: String
+    var subtitle: String? = nil
+    let symbol: String
+    let song: LocalSong?
+    let online: Bool
+    var added: Bool? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Color.clear.aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    if let song {
+                        SongArtwork(song: song, online: online) { placeholder }
+                    } else {
+                        placeholder
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+            Text(title).font(.subheadline.bold()).lineLimit(2)
+            if let subtitle {
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if let added {
+                Label(added ? "Added" : "Add", systemImage: added ? "checkmark.circle.fill" : "plus.circle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(added ? Color.secondary : Color.accentColor)
+            }
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .playerGlass(cornerRadius: 18, interactive: added != true)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var placeholder: some View {
+        Image(systemName: symbol)
+            .font(.title2.weight(.semibold))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.accentColor.opacity(0.14))
     }
 }
 
@@ -60,6 +168,7 @@ private struct PlaylistEditor: View {
     var onCopy: (PlaylistMix) -> Void
 
     @State private var addSongs = false
+    @State private var songQuery = ""
     @State private var editing: TransitionSelection?
     @State private var export: Task<URL, Error>?
     @State private var exportProgress = 0.0
@@ -76,37 +185,48 @@ private struct PlaylistEditor: View {
     var body: some View {
         List {
             Section {
-                Button {
-                    audio.playMix(playlist)
-                    onPlay()
-                } label: {
-                    Label("Play Mix", systemImage: "play.fill")
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 10)], spacing: 10) {
+                    Button("Play Mix", systemImage: "play.fill") {
+                        audio.playMix(playlist)
+                        onPlay()
+                    }
+                    .disabled(!playlist.entries.contains { song(for: $0) != nil })
+                    Button("Add Songs", systemImage: "plus") {
+                        songQuery = ""
+                        addSongs = true
+                    }
                 }
-                .disabled(!playlist.entries.contains { song(for: $0) != nil })
-
-                Button {
-                    addSongs = true
-                } label: {
-                    Label("Add Songs", systemImage: "plus")
-                }
-                Button("Make Editable Copy", systemImage: "plus.square.on.square") {
-                    let copy = playlist.editableCopy()
-                    onCopy(copy)
-                    exportMessage = "Saved \(copy.name) in Playlist Mix."
-                }
+                .buttonStyle(PlayerGlassButtonStyle(tint: .accentColor.opacity(0.13)))
                 if let arrange {
                     ProgressView("Analyzing tempo and key…")
                     Button("Cancel Reorder", role: .cancel) { arrange.cancel() }
-                } else {
-                    Button("Reorder by Tempo & Key", systemImage: "arrow.up.arrow.down") { arrangeByTempoAndKey() }
-                        .disabled(playlist.entries.count < 3 || playlist.entries.contains { song(for: $0)?.url.isFileURL != true })
                 }
             }
             Section("Track order") {
                 ForEach(playlist.entries) { entry in
-                    Button(song(for: entry)?.title ?? "Unavailable song") {
+                    Button {
                         audio.playMix(playlist, startingAt: entry.id)
                         onPlay()
+                    } label: {
+                        if let song = song(for: entry) {
+                            HStack(spacing: 10) {
+                                SongArtwork(song: song, online: !audio.offlineMode) {
+                                    Image(systemName: "music.note")
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .background(Color.accentColor.opacity(0.14))
+                                }
+                                .frame(width: 38, height: 38)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .accessibilityHidden(true)
+                                VStack(alignment: .leading) {
+                                    Text(song.title).font(.subheadline.weight(.semibold))
+                                    Text(song.artist).font(.caption).foregroundStyle(.secondary)
+                                }
+                                .lineLimit(1)
+                            }
+                        } else {
+                            Text("Unavailable song")
+                        }
                     }
                     .disabled(song(for: entry) == nil)
                 }
@@ -151,39 +271,69 @@ private struct PlaylistEditor: View {
         }
         .glassListBackground()
         .navigationTitle(playlist.name)
-        .toolbar { EditButton() }
-        .sheet(isPresented: $addSongs) {
-            NavigationStack {
-                List(audio.songs) { song in
-                    Button {
-                        playlist.entries.append(.init(songKey: song.libraryKey))
-                    } label: {
-                        HStack {
-                            Text(song.title)
-                            Spacer()
-                            let count = playlist.entries.filter { $0.songKey == song.libraryKey }.count
-                            if count > 0 { Text("\(count)").foregroundStyle(.secondary) }
-                            Image(systemName: "plus.circle")
-                        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu("Mix Options", systemImage: "ellipsis.circle") {
+                    Button("Make Editable Copy", systemImage: "plus.square.on.square") {
+                        let copy = playlist.editableCopy()
+                        onCopy(copy)
+                        exportMessage = "Saved \(copy.name) in Playlist Mix."
                     }
-                }
-                .glassListBackground()
-                .navigationTitle("Add Songs")
-                .toolbar { Button("Done") { addSongs = false } }
-                .overlay {
-                    if audio.songs.isEmpty {
-                        ContentUnavailableView("No audio files", systemImage: "music.note",
-                                               description: Text("Import songs in Library first."))
-                    }
+                    Button("Reorder by Tempo & Key", systemImage: "arrow.up.arrow.down") { arrangeByTempoAndKey() }
+                        .disabled(arrange != nil || playlist.entries.count < 3
+                                  || playlist.entries.contains { song(for: $0)?.url.isFileURL != true })
                 }
             }
+            ToolbarItem(placement: .primaryAction) { EditButton() }
         }
+        .sheet(isPresented: $addSongs) { songPicker }
         .sheet(item: $editing) { selection in
             TransitionEditor(first: selection.first, second: selection.second, audio: audio,
                              settings: Binding(
                                 get: { playlist.transitions[selection.pair] ?? MixTransition() },
                                 set: { playlist.transitions[selection.pair] = $0 }
                              ))
+        }
+    }
+
+    private var songPicker: some View {
+        let addedKeys = Set(playlist.entries.map(\.songKey))
+        let matches = audio.songs.filter {
+            songQuery.isEmpty || $0.title.localizedStandardContains(songQuery)
+                || $0.artist.localizedStandardContains(songQuery)
+        }
+        return NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], spacing: 12) {
+                    ForEach(matches) { song in
+                        let added = addedKeys.contains(song.libraryKey)
+                        Button {
+                            guard !playlist.entries.contains(where: { $0.songKey == song.libraryKey }) else { return }
+                            playlist.entries.append(.init(songKey: song.libraryKey))
+                        } label: {
+                            MixGridTile(title: song.title, subtitle: song.artist, symbol: "music.note",
+                                        song: song, online: !audio.offlineMode, added: added)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(added)
+                    }
+                }
+                .frame(maxWidth: 620)
+                .padding(16)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .overlay {
+                if audio.songs.isEmpty {
+                    ContentUnavailableView("No downloaded songs", systemImage: "music.note",
+                                           description: Text("Download music in Search or import audio in Library."))
+                } else if matches.isEmpty {
+                    ContentUnavailableView.search(text: songQuery)
+                }
+            }
+            .searchable(text: $songQuery, prompt: "Search songs or artists")
+            .navigationTitle("Add Songs")
+            .toolbar { Button("Done") { addSongs = false } }
         }
     }
 
