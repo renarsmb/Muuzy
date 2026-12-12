@@ -70,7 +70,7 @@ This check compiles Muuzy for the iPhone Simulator. To install on a physical iPh
 ## Sideload from Windows
 
 1. On GitHub, open an **iOS Build** run from a pull request in this repository. When the workflow is on the default branch, you can also choose **Run workflow** and leave **Build an unsigned IPA for a physical iPhone** enabled.
-2. Open the completed run and download **Muuzy-unsigned-IPA** under **Artifacts**. Extract `Muuzy-unsigned.ipa` from the downloaded ZIP.
+2. Open the completed run and download **Muuzy-unsigned-IPA** under **Artifacts**. Extract the versioned IPA, such as `Muuzy_0.1.0.ipa`, from the downloaded ZIP.
 3. On Windows, use AltStore Classic to sign and install the IPA with your Apple Account. Follow the [AltStore Windows setup guide](https://faq.altstore.io/altstore-classic/how-to-install-altstore-classic/windows) and enable Developer Mode if your iPhone prompts for it. Muuzy requires iOS 26 or later.
 
 A free Apple Account can sign the app for personal testing. Refresh the app through AltStore every seven days to keep that signing active.

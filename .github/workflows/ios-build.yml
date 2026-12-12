@@ -102,21 +102,29 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       - name: Package the IPA
+        id: package
         run: |
           app="$RUNNER_TEMP/MuuzyDeviceBuild/Build/Products/Release-iphoneos/Muuzy.app"
           test -f "$app/Info.plist"
           test -x "$app/Muuzy"
 
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
+          if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "Invalid iOS version: $version" >&2
+            exit 1
+          fi
+          ipa="$RUNNER_TEMP/Muuzy_${version}.ipa"
           staging="$(mktemp -d "$RUNNER_TEMP/muuzy-ipa.XXXXXX")"
           mkdir "$staging/Payload"
           cp -R "$app" "$staging/Payload/"
           cd "$staging"
-          zip -q -r -y "$RUNNER_TEMP/Muuzy-unsigned.ipa" Payload
-          unzip -tq "$RUNNER_TEMP/Muuzy-unsigned.ipa"
+          zip -q -r -y "$ipa" Payload
+          unzip -tq "$ipa"
+          printf 'ipa_path=%s\n' "$ipa" >> "$GITHUB_OUTPUT"
 
       - name: Upload the unsigned IPA
         uses: actions/upload-artifact@v4
         with:
           name: Muuzy-unsigned-IPA
-          path: ${{ runner.temp }}/Muuzy-unsigned.ipa
+          path: ${{ steps.package.outputs.ipa_path }}
           if-no-files-found: error
