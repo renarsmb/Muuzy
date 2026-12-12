@@ -201,6 +201,7 @@ struct LibraryPlaylistView: View {
     let onEditingChanged: (Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .body) private var toolbarControlSize: CGFloat = 44
     @FocusState private var searching: Bool
     @State private var query = ""
     @State private var draft: PlaylistMix?
@@ -211,6 +212,8 @@ struct LibraryPlaylistView: View {
     @State private var addingSongs = false
     @State private var showingMixer = false
     @State private var durations: [URL: TimeInterval] = [:]
+    @State private var scrollOffset: CGFloat = 0
+    @State private var heroHeight: CGFloat = 340
 
     private let background = Color(red: 0.023, green: 0.029, blue: 0.075)
 
@@ -235,52 +238,16 @@ struct LibraryPlaylistView: View {
             return song.title.localizedStandardContains(search) || song.artist.localizedStandardContains(search)
         }
 
-        List {
-            hero(current, songs: songs)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .moveDisabled(true)
-
-            if visible.isEmpty {
-                if entries.isEmpty && !isEditing {
-                    Button("Add Songs", systemImage: "plus.circle") { addingSongs = true }
-                        .buttonStyle(PlayerGlassButtonStyle())
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                } else if !search.isEmpty && !isEditing {
-                    ContentUnavailableView.search(text: search)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+        GeometryReader { viewport in
+            playlistList(current, songs: songs, entries: entries, visible: visible, search: search,
+                         viewportHeight: viewport.size.height)
+                .coordinateSpace(name: "playlistViewport")
+                .background(alignment: .top) {
+                    artwork(current, songs: songs, viewportHeight: viewport.size.height,
+                            safeTop: viewport.safeAreaInsets.top)
                 }
-            }
-
-            ForEach(visible) { entry in
-                let song = songs[entry.songKey]
-                Group {
-                    if isEditing {
-                        trackRow(song, entry: entry)
-                    } else {
-                        Button {
-                            searching = false
-                            audio.playMix(current, startingAt: entry.id)
-                        } label: {
-                            trackRow(song, entry: entry)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(song == nil)
-                    }
-                }
-                .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            }
-            .onMove(perform: isEditing ? moveTracks : nil)
+                .overlay(alignment: .top) { playlistToolbar }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.interactively)
-        .environment(\.editMode, .constant(isEditing ? .active : .inactive))
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
         .background { background.ignoresSafeArea() }
@@ -332,47 +299,131 @@ struct LibraryPlaylistView: View {
         }
     }
 
-    private func hero(_ playlist: PlaylistMix, songs: [String: LocalSong]) -> some View {
-        let first = (draft?.entries ?? playlist.entries).lazy.compactMap { songs[$0.songKey] }.first
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                glassControl(isEditing ? "Cancel Editing" : "Back to Library", symbol: "chevron.left") {
-                    if isEditing { resetDraft() } else { dismiss() }
-                }
-                if isEditing {
-                    Spacer()
-                    Button("Save", systemImage: "paintbrush", action: saveDraft)
-                        .buttonStyle(PlayerGlassButtonStyle(tint: .cyan.opacity(0.20)))
-                        .disabled(loadingCover || draft?.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
-                } else {
-                    HStack(spacing: 8) {
-                        TextField("Search", text: $query)
-                            .focused($searching)
-                            .submitLabel(.search)
-                            .accessibilityLabel("Search playlist")
-                        if query.isEmpty {
-                            Button { searching = true } label: {
-                                Image(systemName: "magnifyingglass")
-                            }
-                            .accessibilityLabel("Search playlist")
-                        } else {
-                            Button { query = ""; searching = false } label: {
-                                Image(systemName: "xmark.circle.fill")
-                            }
-                            .accessibilityLabel("Clear search")
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .playerGlass(cornerRadius: 22, interactive: true)
-                    PlayerRoutePicker()
-                        .frame(width: 44, height: 44)
-                        .playerGlassCircle(tint: .white.opacity(0.11))
-                        .accessibilityLabel("Audio Output")
+    private func playlistList(_ playlist: PlaylistMix, songs: [String: LocalSong],
+                              entries: [PlaylistMix.Entry], visible: [PlaylistMix.Entry],
+                              search: String, viewportHeight: CGFloat) -> some View {
+        List {
+            hero(playlist, songs: songs)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heroHeight = $0 }
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .moveDisabled(true)
+
+            if visible.isEmpty {
+                if entries.isEmpty && !isEditing {
+                    Button("Add Songs", systemImage: "plus.circle") { addingSongs = true }
+                        .buttonStyle(PlayerGlassButtonStyle())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if !search.isEmpty && !isEditing {
+                    ContentUnavailableView.search(text: search)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
             }
-            Spacer(minLength: 80)
+
+            ForEach(visible) { entry in
+                let song = songs[entry.songKey]
+                Group {
+                    if isEditing {
+                        trackRow(song, entry: entry)
+                    } else {
+                        Button {
+                            searching = false
+                            audio.playMix(playlist, startingAt: entry.id)
+                        } label: {
+                            trackRow(song, entry: entry)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(song == nil)
+                    }
+                }
+                .compositingGroup()
+                .visualEffect { content, geometry in
+                    let y = geometry.frame(in: .named("playlistViewport")).minY
+                    return content.layerEffect(ShaderLibrary.muuzyPlaylistBlur(.float(Float(y)),
+                                                                               .float(Float(viewportHeight)), .float(0)),
+                                               maxSampleOffset: CGSize(width: 13, height: 13),
+                                               isEnabled: y < 100 || y + geometry.size.height > viewportHeight - 86)
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            }
+            .onMove(perform: isEditing ? moveTracks : nil)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .scrollBounceBehavior(.always)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            min(heroHeight + 20, geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { _, offset in
+            scrollOffset = offset
+        }
+        .environment(\.editMode, .constant(isEditing ? .active : .inactive))
+    }
+
+    private var playlistToolbar: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Button {
+                if isEditing { resetDraft() } else { dismiss() }
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.body.weight(.semibold))
+                    .frame(width: toolbarControlSize, height: toolbarControlSize)
+                    .playerGlassCircle()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isEditing ? "Cancel Editing" : "Back to Library")
+            if isEditing {
+                Spacer()
+                Button(action: saveDraft) {
+                    Label("Save", systemImage: "paintbrush")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .frame(height: toolbarControlSize)
+                        .playerGlass(cornerRadius: toolbarControlSize / 2, interactive: true, tint: .cyan.opacity(0.20))
+                }
+                .buttonStyle(.plain)
+                .disabled(loadingCover || draft?.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
+            } else {
+                HStack(spacing: 8) {
+                    TextField("Search", text: $query)
+                        .focused($searching)
+                        .submitLabel(.search)
+                        .accessibilityLabel("Search playlist")
+                    if query.isEmpty {
+                        Button { searching = true } label: {
+                            Image(systemName: "magnifyingglass")
+                        }
+                        .accessibilityLabel("Search playlist")
+                    } else {
+                        Button { query = ""; searching = false } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .accessibilityLabel("Clear search")
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .frame(height: toolbarControlSize)
+                .playerGlass(cornerRadius: toolbarControlSize / 2, interactive: true)
+                PlayerRoutePicker()
+                    .frame(width: toolbarControlSize, height: toolbarControlSize)
+                    .playerGlassCircle()
+                    .accessibilityLabel("AirPlay")
+            }
+        }
+        .frame(maxWidth: 620)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private func hero(_ playlist: PlaylistMix, songs: [String: LocalSong]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Spacer(minLength: toolbarControlSize + 70)
             if isEditing {
                 TextField("Playlist name", text: Binding(
                     get: { draft?.name ?? "" },
@@ -404,11 +455,18 @@ struct LibraryPlaylistView: View {
         }
         .frame(maxWidth: 620)
         .padding(.horizontal, 16)
-        .padding(.top, 8)
         .padding(.bottom, 14)
-        .frame(minHeight: 340)
+        .frame(minHeight: 340, alignment: .bottom)
         .frame(maxWidth: .infinity)
-        .background {
+    }
+
+    @ViewBuilder
+    private func artwork(_ playlist: PlaylistMix, songs: [String: LocalSong],
+                         viewportHeight: CGFloat, safeTop: CGFloat) -> some View {
+        if scrollOffset < heroHeight {
+            let first = (draft?.entries ?? playlist.entries).lazy.compactMap { songs[$0.songKey] }.first
+            let y = -max(0, scrollOffset) - safeTop
+            let height = heroHeight + max(0, -scrollOffset) + safeTop
             PlaylistCoverArt(url: store.coverURL(playlist.coverID), preview: newCover) {
                 if let first {
                     SongArtwork(song: first, online: !audio.offlineMode) { coverPlaceholder }
@@ -416,14 +474,13 @@ struct LibraryPlaylistView: View {
                     coverPlaceholder
                 }
             }
-            .overlay {
-                LinearGradient(stops: [
-                    .init(color: .black.opacity(0.23), location: 0),
-                    .init(color: .clear, location: 0.32),
-                    .init(color: background.opacity(0.52), location: 0.64),
-                    .init(color: background, location: 1)
-                ], startPoint: .top, endPoint: .bottom)
-            }
+            .frame(height: height)
+            .compositingGroup()
+            .layerEffect(ShaderLibrary.muuzyPlaylistBlur(.float(Float(y)), .float(Float(viewportHeight)),
+                                                         .float(Float(height))),
+                         maxSampleOffset: CGSize(width: 13, height: 13))
+            .offset(y: y)
+            .allowsHitTesting(false)
         }
     }
 
