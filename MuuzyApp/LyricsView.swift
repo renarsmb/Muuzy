@@ -88,7 +88,8 @@ struct LyricsView: View {
             case .available(let lyrics):
                 lyricSheet(lyrics)
                 if LocalLyricFiles.load(for: song) == nil {
-                    Link("Lyrics from LRCLIB", destination: LyricsClient.source)
+                    let provider = lyrics.provider ?? .lrclib
+                    Link("Lyrics from \(provider.title)", destination: provider.website)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
@@ -228,8 +229,6 @@ struct PlayerLyricPreview: View {
     let tint: Color
     let open: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 7) {
@@ -245,11 +244,11 @@ struct PlayerLyricPreview: View {
 
                 switch phase {
                 case .loading:
-                    ProgressView("Finding lyrics…").font(.footnote)
+                    previewContent("Finding lyrics…")
                 case .unavailable:
-                    Text("No lyrics found").font(.subheadline)
+                    previewContent("No lyrics found")
                 case .failed:
-                    Text("Couldn’t load lyrics").font(.subheadline)
+                    previewContent("Couldn’t load lyrics")
                 case .available(let lyrics):
                     previewLines(lyrics)
                 }
@@ -267,29 +266,31 @@ struct PlayerLyricPreview: View {
     @ViewBuilder
     private func previewLines(_ lyrics: SongLyrics) -> some View {
         if lyrics.lines.isEmpty {
-            Text(verbatim: lyrics.plainText ?? "")
-                .font(.headline.weight(.bold))
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .lineLimit(3)
+            previewContent(lyrics.plainText ?? "")
         } else {
             let active = lyrics.activeLine(at: time)?.id
             let lines = lyrics.lines.filter { !$0.text.isEmpty }
             let start = lines.firstIndex { $0.id == active }
                 ?? lines.firstIndex { $0.start > time } ?? lines.startIndex
-            VStack(spacing: 4) {
-                ForEach(lines.dropFirst(start).prefix(2)) { line in
-                    let highlighted = line.id == active
-                    Text(verbatim: line.text)
-                        .font(highlighted ? .title3.weight(.heavy) : .headline.weight(.medium))
-                        .foregroundStyle(highlighted ? Color.primary : Color.secondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(highlighted ? 2 : 1)
-                        .transition(.opacity)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: active ?? -start - 1)
+            let excerpt = lines.dropFirst(start).prefix(2)
+            previewContent(excerpt.first?.text ?? "", next: excerpt.dropFirst().first?.text ?? "")
         }
+    }
+
+    private func previewContent(_ text: String, next: String = "") -> some View {
+        VStack(spacing: 4) {
+            Text(verbatim: text.isEmpty ? " " : text)
+                .font(.headline.weight(.semibold))
+                .lineLimit(2, reservesSpace: true)
+                .accessibilityHidden(text.isEmpty)
+            Text(verbatim: next.isEmpty ? " " : next)
+                .font(.headline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1, reservesSpace: true)
+                .accessibilityHidden(next.isEmpty)
+        }
+        .multilineTextAlignment(.center)
+        .truncationMode(.tail)
+        .frame(maxWidth: .infinity)
     }
 }

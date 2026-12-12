@@ -471,10 +471,10 @@ final class AudioLibrary: ObservableObject {
                 reload()
                 showDownloadNotice(succeeded: true)
                 do {
-                    _ = try await LyricsClient().lyrics(for: song, duration: duration)
+                    _ = try await LyricsClient().lyrics(for: song, duration: duration, allowNetwork: !offlineMode)
                 } catch {
                     try? await Task.sleep(for: .seconds(3))
-                    _ = try? await LyricsClient().lyrics(for: song, duration: duration)
+                    _ = try? await LyricsClient().lyrics(for: song, duration: duration, allowNetwork: !offlineMode)
                 }
             } catch {
                 reportBrowserDownloadFailure(suggestedName)

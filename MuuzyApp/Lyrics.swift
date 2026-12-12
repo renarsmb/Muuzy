@@ -2,6 +2,24 @@ import AVFoundation
 import Foundation
 
 struct SongLyrics: Codable {
+    enum Provider: String, Codable {
+        case lrclib, lyricsOVH
+
+        var title: String {
+            switch self {
+            case .lrclib: "LRCLIB"
+            case .lyricsOVH: "Lyrics.ovh"
+            }
+        }
+
+        var website: URL {
+            switch self {
+            case .lrclib: URL(string: "https://lrclib.net")!
+            case .lyricsOVH: URL(string: "https://lyrics.ovh")!
+            }
+        }
+    }
+
     struct Line: Codable, Identifiable {
         let id: Int
         let start: TimeInterval
@@ -12,6 +30,7 @@ struct SongLyrics: Codable {
 
     let lines: [Line]
     let plainText: String?
+    var provider: Provider? = nil
 
     func activeLine(at time: TimeInterval) -> Line? {
         var lower = lines.startIndex
@@ -69,12 +88,9 @@ struct LyricsClient {
         let plainLyrics: String?
     }
 
-    private struct Query {
-        let title: String
-        let artist: String?
+    private struct PlainLyricsResult: Decodable {
+        let lyrics: String?
     }
-
-    static let source = URL(string: "https://lrclib.net")!
 
     func lyrics(for song: LocalSong, duration: TimeInterval, allowNetwork: Bool = true) async throws -> SongLyrics? {
         if let edited = LocalLyricFiles.load(for: song) { return edited }
@@ -93,24 +109,30 @@ struct LyricsClient {
     }
 
     private func fetchLyrics(for song: LocalSong, duration: TimeInterval) async throws -> SongLyrics? {
-        let query = await query(for: song)
+        let query = await TrackIdentity.read(song)
         try Task.checkCancellation()
+        var primaryError: Error?
+        do {
+            if let lyrics = try await fetchLRCLIB(query, duration: duration) { return lyrics }
+        } catch {
+            try Task.checkCancellation()
+            primaryError = error
+        }
+        if let lyrics = try await fetchLyricsOVH(query) { return lyrics }
+        if let primaryError { throw primaryError }
+        return nil
+    }
 
-        var endpoint = URLComponents(url: Self.source.appending(path: "api/search"), resolvingAgainstBaseURL: false)!
+    private func fetchLRCLIB(_ query: TrackIdentity, duration: TimeInterval) async throws -> SongLyrics? {
+        let base = SongLyrics.Provider.lrclib.website.appending(path: "api/search")
+        var endpoint = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         endpoint.queryItems = [URLQueryItem(name: "track_name", value: query.title)]
         if let artist = query.artist {
             endpoint.queryItems?.append(URLQueryItem(name: "artist_name", value: artist))
         }
         endpoint.percentEncodedQuery = endpoint.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = endpoint.url else { return nil }
-        var request = URLRequest(url: url, timeoutInterval: 12)
-        request.setValue("Muuzy (https://github.com/renarsmb/Muuzy)", forHTTPHeaderField: "User-Agent")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw URLError(.badServerResponse)
-        }
-
+        guard let data = try await responseData(url, timeout: 12) else { return nil }
         let results = try JSONDecoder().decode([Result].self, from: data)
         let title = normalized(query.title)
         let artist = query.artist.map(normalized)
@@ -133,7 +155,7 @@ struct LyricsClient {
             let lines = SongLyrics.parse(result.syncedLyrics ?? "")
             let text = result.plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines)
             if lines.contains(where: { !$0.text.isEmpty }), candidate.gap.isFinite {
-                return SongLyrics(lines: lines, plainText: text)
+                return SongLyrics(lines: lines, plainText: text, provider: .lrclib)
             }
             if plainText == nil {
                 if let text, !text.isEmpty {
@@ -143,12 +165,35 @@ struct LyricsClient {
                 }
             }
         }
-        return plainText.map { SongLyrics(lines: [], plainText: $0) }
+        return plainText.map { SongLyrics(lines: [], plainText: $0, provider: .lrclib) }
     }
 
-    private func query(for song: LocalSong) async -> Query {
-        let identity = await TrackIdentity.read(song)
-        return Query(title: identity.title, artist: identity.artist)
+    private func fetchLyricsOVH(_ query: TrackIdentity) async throws -> SongLyrics? {
+        guard let artist = query.artist, !artist.isEmpty, !query.title.isEmpty else { return nil }
+        let pathCharacters = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/%"))
+        guard let encodedArtist = artist.addingPercentEncoding(withAllowedCharacters: pathCharacters),
+              let encodedTitle = query.title.addingPercentEncoding(withAllowedCharacters: pathCharacters),
+              let url = URL(string: "https://api.lyrics.ovh/v1/\(encodedArtist)/\(encodedTitle)"),
+              let data = try await responseData(url, timeout: 7) else { return nil }
+        let result = try JSONDecoder().decode(PlainLyricsResult.self, from: data)
+        guard var text = result.lyrics?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        if text.hasPrefix("Paroles de la chanson "), let lineEnd = text.firstIndex(where: \.isNewline) {
+            text = String(text[text.index(after: lineEnd)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !text.isEmpty else { return nil }
+        return SongLyrics(lines: [], plainText: text, provider: .lyricsOVH)
+    }
+
+    private func responseData(_ url: URL, timeout: TimeInterval) async throws -> Data? {
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.setValue("Muuzy (https://github.com/renarsmb/Muuzy)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200 where data.count <= 256_000: return data
+        case 404: return nil
+        default: throw URLError(.badServerResponse)
+        }
     }
 
     static func metadataValue(_ identifier: AVMetadataIdentifier, in metadata: [AVMetadataItem]) async -> String? {

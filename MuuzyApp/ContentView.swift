@@ -454,40 +454,47 @@ struct ContentView: View {
                 }
             })
 
-            if showingLyrics, let song = audio.selected {
-                Button("Edit Lyrics", systemImage: "square.and.pencil") { editingLyrics = song }
-                    .buttonStyle(PlayerGlassButtonStyle())
-                LyricsView(audio: audio, lyrics: playerLyrics, song: song, tint: activeGlassTint)
-                    .id(song.id)
-                    .frame(maxWidth: 560, maxHeight: .infinity)
-                    .padding(.horizontal, 22)
-                    .padding(.top, 8)
-                    .frame(maxWidth: .infinity)
+            ZStack {
+                if showingLyrics, let song {
+                    VStack(spacing: 5) {
+                        Button("Edit Lyrics", systemImage: "square.and.pencil") { editingLyrics = song }
+                            .buttonStyle(PlayerGlassButtonStyle())
+                        LyricsView(audio: audio, lyrics: playerLyrics, song: song, tint: activeGlassTint)
+                            .id(song.id)
+                            .frame(maxWidth: 560, maxHeight: .infinity)
+                            .padding(.horizontal, 22)
+                            .padding(.top, 8)
+                            .frame(maxWidth: .infinity)
 
-                transportControls
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, playerFooterHeight)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        playerPage
+                        transportControls
+                            .padding(.horizontal, 22)
+                            .padding(.bottom, playerFooterHeight)
                     }
-                    .frame(maxWidth: 560)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 5)
-                    .frame(maxWidth: .infinity)
-                }
-                .contentMargins(.bottom, playerFooterHeight + 14, for: .scrollContent)
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.always)
-                .onScrollPhaseChange { oldPhase, newPhase, context in
-                    let top = context.geometry.contentOffset.y + context.geometry.contentInsets.top
-                    if oldPhase == .interacting, newPhase != .interacting, top < -45, !seeking {
-                        showingPlayer = false
+                    .transition(.opacity.combined(with: .offset(y: 13)))
+                    .zIndex(1)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            playerPage
+                        }
+                        .frame(maxWidth: 560)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 5)
+                        .frame(maxWidth: .infinity)
                     }
+                    .contentMargins(.bottom, playerFooterHeight + 14, for: .scrollContent)
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.always)
+                    .onScrollPhaseChange { oldPhase, newPhase, context in
+                        let top = context.geometry.contentOffset.y + context.geometry.contentInsets.top
+                        if oldPhase == .interacting, newPhase != .interacting, top < -45, !seeking, !showingLyrics {
+                            showingPlayer = false
+                        }
+                    }
+                    .transition(.opacity.combined(with: .offset(y: -13)))
                 }
             }
-
+            .clipped()
         }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { playerBottomInset = $0 }
         .overlay(alignment: .bottom) {
@@ -508,9 +515,12 @@ struct ContentView: View {
                 .accessibilityLabel("Repeat")
                 .accessibilityValue(audio.repeatMode.rawValue)
 
-                Button(showingLyrics ? "Player" : "Lyrics",
-                       systemImage: showingLyrics ? "music.note" : "quote.bubble") {
-                    showingLyrics.toggle()
+                Button {
+                    setShowingLyrics(!showingLyrics)
+                } label: {
+                    Label(showingLyrics ? "Player" : "Lyrics",
+                          systemImage: showingLyrics ? "music.note" : "quote.bubble")
+                        .contentTransition(.opacity)
                 }
                 .buttonStyle(PlayerGlassButtonStyle(tint: showingLyrics ? activeGlassTint : nil))
                 .disabled(audio.selected == nil)
@@ -528,7 +538,10 @@ struct ContentView: View {
                 playerFooterBackdrop
             }
         }
-        .background { PlayerStageBackdrop(stage: playerStage, artwork: slidingArtwork) }
+        .background {
+            PlayerStageBackdrop(stage: playerStage, artwork: slidingArtwork,
+                                blurFullBleed: showingLyrics && song != nil)
+        }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showingQueue) {
             PlaybackQueueView(audio: audio, tint: lavender)
@@ -562,6 +575,12 @@ struct ContentView: View {
             } completion: {
                 if artworkPosition == destination { previousStageArtwork = nil }
             }
+        }
+    }
+
+    private func setShowingLyrics(_ visible: Bool) {
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.32, extraBounce: 0)) {
+            showingLyrics = visible
         }
     }
 
@@ -636,7 +655,7 @@ struct ContentView: View {
             if let song = audio.selected {
                 PlayerLyricPreview(phase: playerLyrics.phase(for: song), time: audio.time,
                                    tint: .white.opacity(0.06)) {
-                    showingLyrics = true
+                    setShowingLyrics(true)
                 }
             }
             if let next = audio.upNext.first?.song {

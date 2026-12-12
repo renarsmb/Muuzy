@@ -19,6 +19,7 @@ enum PlayerStage: Int, CaseIterable, Identifiable {
 struct PlayerStageBackdrop: View {
     let stage: PlayerStage
     let artwork: PlayerArtworkSlide
+    var blurFullBleed = false
 
     static let base = Color(white: 0.095)
 
@@ -33,7 +34,8 @@ struct PlayerStageBackdrop: View {
                     let panelHeight = immersive ? min(height, min(width, 520) + 155) : height
                     artwork
                         .frame(width: width, height: panelHeight, alignment: .top)
-                        .blur(radius: immersive ? 0 : 44, opaque: true)
+                        .blur(radius: immersive && !blurFullBleed ? 0 : 44, opaque: true)
+                        .overlay { Color.black.opacity(immersive && blurFullBleed ? 0.26 : 0) }
                         .overlay {
                             LinearGradient(stops: [
                                 .init(color: .black.opacity(0.42), location: 0),
