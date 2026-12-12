@@ -510,11 +510,11 @@ private struct TransitionEditor: View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let span = 2 * flank + effectiveOverlap
-            let marker = width * (incoming ? flank : flank + effectiveOverlap) / span
+            let marker = width * CGFloat((incoming ? flank : flank + effectiveOverlap) / span)
             let color = incoming ? incomingColor : outgoingColor
             Canvas { context, size in
-                let overlapStart = width * flank / span
-                let overlapEnd = width * (flank + effectiveOverlap) / span
+                let overlapStart = width * CGFloat(flank / span)
+                let overlapEnd = width * CGFloat((flank + effectiveOverlap) / span)
                 context.fill(Path(CGRect(x: overlapStart, y: 0, width: overlapEnd - overlapStart, height: size.height)),
                              with: .color(color.opacity(0.10)))
                 drawWaveform(context, size: size, analysis: analysis, incoming: incoming, color: color)
@@ -523,9 +523,10 @@ private struct TransitionEditor: View {
                     for i in 0...36 {
                         let p = Double(i) / 36
                         let automation = draft.automation(at: p)
-                        let volume = min(1.13, Double(incoming ? automation.incomingGain : automation.outgoingGain))
-                        let point = CGPoint(x: overlapStart + (overlapEnd - overlapStart) * p,
-                                            y: size.height - volume * size.height * 0.73 - 5)
+                        let volume = min(1.13, CGFloat(incoming ? automation.incomingGain : automation.outgoingGain))
+                        let x = overlapStart + (overlapEnd - overlapStart) * CGFloat(p)
+                        let y = size.height * (1 - volume * 0.73) - 5
+                        let point = CGPoint(x: x, y: y)
                         if i == 0 { envelope.move(to: point) }
                         else { envelope.addLine(to: point) }
                     }
@@ -580,7 +581,8 @@ private struct TransitionEditor: View {
             for i in firstBeat..<(firstBeat + count) {
                 let offset = ((phase + Double(i) * beat - anchor) / rate + flank) / span
                 if offset >= 0, offset <= 1 {
-                    let rect = CGRect(x: size.width * offset, y: 0, width: i.isMultiple(of: 4) ? 1.1 : 0.5, height: size.height)
+                    let rect = CGRect(x: size.width * CGFloat(offset), y: 0,
+                                      width: i.isMultiple(of: 4) ? 1.1 : 0.5, height: size.height)
                     context.fill(Path(rect), with: .color(.white.opacity(i.isMultiple(of: 4) ? 0.20 : 0.09)))
                 }
             }
@@ -592,9 +594,10 @@ private struct TransitionEditor: View {
             guard position >= 0, position < analysis.duration else { continue }
             let index = min(Int(position / analysis.duration * Double(analysis.waveform.count)), analysis.waveform.count - 1)
             let peak = Double(analysis.waveform[index])
-            let height = max(2, pow(peak, 0.66) * size.height * 0.8)
-            let rect = CGRect(x: size.width * Double(i) / Double(samples), y: (size.height - height) / 2,
-                              width: max(1, size.width / Double(samples) - 0.65), height: height)
+            let height = max(2, CGFloat(pow(peak, 0.66)) * size.height * 0.8)
+            let stride = size.width / CGFloat(samples)
+            let rect = CGRect(x: stride * CGFloat(i), y: (size.height - height) / 2,
+                              width: max(1, stride - 0.65), height: height)
             let trimmed = incoming ? time < 0 : time > overlap
             context.fill(Path(roundedRect: rect, cornerRadius: 0.7), with: .color(color.opacity(trimmed ? 0.25 : 0.88)))
         }

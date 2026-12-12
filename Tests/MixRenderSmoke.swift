@@ -25,7 +25,7 @@ import Foundation
         defer { try? files.removeItem(at: mixed) }
         let audio = try AVAudioFile(forReading: mixed)
         let duration = Double(audio.length) / audio.processingFormat.sampleRate
-        let expected = 3 - 0.4 + (3 - 0.5) / 1.1 - 1
+        let expected: Double = 2.6 + 2.5 / 1.1 - 1
         precondition(abs(duration - expected) < 0.12, "Expected \(expected) seconds, found \(duration)")
         precondition(lastProgress == 1)
         let format = audio.processingFormat
