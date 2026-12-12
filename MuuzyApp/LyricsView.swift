@@ -52,8 +52,15 @@ struct LyricsView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ScaledMetric(relativeTo: .title) private var lyricSize = 33.0
     @State private var following = true
+    @State private var showingUntimedNotice = false
 
     var body: some View {
+        let phase = lyrics.phase(for: song)
+        let untimed: Bool = if case .available(let text) = phase {
+            text.lines.isEmpty && text.plainText?.isEmpty == false
+        } else {
+            false
+        }
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
@@ -66,7 +73,7 @@ struct LyricsView: View {
             }
             .padding(.horizontal, 4)
 
-            switch lyrics.phase(for: song) {
+            switch phase {
             case .loading:
                 ProgressView("Finding lyrics…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -96,6 +103,27 @@ struct LyricsView: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if showingUntimedNotice {
+                Label("No timed lyrics for this song", systemImage: "exclamationmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 11)
+                    .playerGlass(cornerRadius: 18, tint: .orange.opacity(0.20))
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+        }
+        .task(id: untimed) {
+            let animation: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.18)
+            withAnimation(animation) { showingUntimedNotice = untimed }
+            guard untimed else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            withAnimation(animation) { showingUntimedNotice = false }
+        }
     }
 
     @ViewBuilder
@@ -103,9 +131,6 @@ struct LyricsView: View {
         if lyrics.lines.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Unsynced lyrics")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
                     Text(verbatim: lyrics.plainText ?? "")
                         .font(.system(.title3, design: .rounded, weight: .semibold))
                         .lineSpacing(6)
