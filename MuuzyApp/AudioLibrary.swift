@@ -161,6 +161,7 @@ final class AudioLibrary: ObservableObject {
     }
 
     var queuePosition: Int? { playbackQueue.index }
+    var currentQueueEntryID: UUID? { playbackQueue.current?.id }
     var queueCount: Int { playbackQueue.entries.count }
     var upNext: [PlaybackQueue.Entry] {
         playbackQueue.upcoming.filter { canPlay($0.song) }

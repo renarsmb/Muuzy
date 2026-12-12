@@ -1,3 +1,5 @@
+import AVFoundation
+import PhotosUI
 import SwiftUI
 
 struct PlaylistMixView: View {
@@ -5,14 +7,7 @@ struct PlaylistMixView: View {
     @ObservedObject var audio: AudioLibrary
     var onPlay: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var path: [UUID]
-
-    init(store: PlaylistMixStore, audio: AudioLibrary, initialPlaylist: UUID? = nil, onPlay: @escaping () -> Void) {
-        self.store = store
-        self.audio = audio
-        self.onPlay = onPlay
-        _path = State(initialValue: initialPlaylist.map { [$0] } ?? [])
-    }
+    @State private var path: [UUID] = []
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -25,13 +20,7 @@ struct PlaylistMixView: View {
             .navigationTitle("Playlist Mix")
             .navigationDestination(for: UUID.self) { id in
                 if let playlist = store.playlists.first(where: { $0.id == id }) {
-                    PlaylistEditor(playlist: Binding(
-                        get: { store.playlists.first { $0.id == id } ?? playlist },
-                        set: { updated in
-                            guard let index = store.playlists.firstIndex(where: { $0.id == id }) else { return }
-                            store.playlists[index] = updated
-                        }
-                    ), audio: audio, onPlay: onPlay) { copy in
+                    PlaylistEditor(playlist: store.binding(for: playlist), audio: audio, onPlay: onPlay) { copy in
                         store.playlists.append(copy)
                     }
                 }
@@ -42,6 +31,18 @@ struct PlaylistMixView: View {
                 }
             }
         }
+    }
+}
+
+private extension PlaylistMixStore {
+    func binding(for playlist: PlaylistMix) -> Binding<PlaylistMix> {
+        Binding(
+            get: { self.playlists.first { $0.id == playlist.id } ?? playlist },
+            set: { updated in
+                guard let index = self.playlists.firstIndex(where: { $0.id == playlist.id }) else { return }
+                self.playlists[index] = updated
+            }
+        )
     }
 }
 
@@ -75,7 +76,8 @@ struct PlaylistMixGrid: View {
                 ForEach(store.playlists) { playlist in
                     Button { onOpen(playlist.id) } label: {
                         MixGridTile(title: playlist.name, symbol: "music.note.list",
-                                    song: cover(for: playlist), online: !audio.offlineMode)
+                                    song: cover(for: playlist), online: !audio.offlineMode,
+                                    coverURL: store.coverURL(playlist.coverID))
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
@@ -105,6 +107,7 @@ struct PlaylistMixGrid: View {
         ), titleVisibility: .visible, presenting: deleting) { playlist in
             Button("Delete \(playlist.name)", role: .destructive) {
                 store.playlists.removeAll { $0.id == playlist.id }
+                store.removeUnusedCover(playlist.coverID)
             }
         }
     }
@@ -124,15 +127,18 @@ private struct MixGridTile: View {
     let song: LocalSong?
     let online: Bool
     var added: Bool? = nil
+    var coverURL: URL? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Color.clear.aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    if let song {
-                        SongArtwork(song: song, online: online) { placeholder }
-                    } else {
-                        placeholder
+                    PlaylistCoverArt(url: coverURL) {
+                        if let song {
+                            SongArtwork(song: song, online: online) { placeholder }
+                        } else {
+                            placeholder
+                        }
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -161,6 +167,436 @@ private struct MixGridTile: View {
     }
 }
 
+private struct PlaylistCoverArt<Fallback: View>: View {
+    let url: URL?
+    var preview: UIImage? = nil
+    @ViewBuilder var fallback: () -> Fallback
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let artwork = preview ?? image {
+                GeometryReader { geometry in
+                    Image(uiImage: artwork)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                }
+            } else {
+                fallback()
+            }
+        }
+        .task(id: url) {
+            image = url.flatMap { UIImage(contentsOfFile: $0.path) }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+struct LibraryPlaylistView: View {
+    @ObservedObject var store: PlaylistMixStore
+    @ObservedObject var audio: AudioLibrary
+    let playlist: PlaylistMix
+    let onEditingChanged: (Bool) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var searching: Bool
+    @State private var query = ""
+    @State private var draft: PlaylistMix?
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var newCover: UIImage?
+    @State private var loadingCover = false
+    @State private var coverError: String?
+    @State private var addingSongs = false
+    @State private var showingMixer = false
+    @State private var durations: [URL: TimeInterval] = [:]
+
+    private let background = Color(red: 0.023, green: 0.029, blue: 0.075)
+
+    private var current: PlaylistMix {
+        store.playlists.first { $0.id == playlist.id } ?? playlist
+    }
+
+    private var isEditing: Bool { draft != nil }
+
+    private var songsByKey: [String: LocalSong] {
+        Dictionary(audio.songs.map { ($0.libraryKey, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    var body: some View {
+        let current = current
+        let songs = songsByKey
+        let entries = draft?.entries ?? current.entries
+        let sources = Set(entries.compactMap { songs[$0.songKey]?.url })
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visible = isEditing || search.isEmpty ? entries : entries.filter { entry in
+            guard let song = songs[entry.songKey] else { return false }
+            return song.title.localizedStandardContains(search) || song.artist.localizedStandardContains(search)
+        }
+
+        List {
+            hero(current, songs: songs)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .moveDisabled(true)
+
+            if visible.isEmpty {
+                if entries.isEmpty && !isEditing {
+                    Button("Add Songs", systemImage: "plus.circle") { addingSongs = true }
+                        .buttonStyle(PlayerGlassButtonStyle())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if !search.isEmpty && !isEditing {
+                    ContentUnavailableView.search(text: search)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+
+            ForEach(visible) { entry in
+                let song = songs[entry.songKey]
+                Group {
+                    if isEditing {
+                        trackRow(song, entry: entry)
+                    } else {
+                        Button {
+                            searching = false
+                            audio.playMix(current, startingAt: entry.id)
+                        } label: {
+                            trackRow(song, entry: entry)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(song == nil)
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            }
+            .onMove(perform: isEditing ? moveTracks : nil)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .environment(\.editMode, .constant(isEditing ? .active : .inactive))
+        .environment(\.colorScheme, .dark)
+        .foregroundStyle(.white)
+        .background { background.ignoresSafeArea() }
+        .onChange(of: isEditing, initial: true) { _, editing in onEditingChanged(editing) }
+        .onAppear { onEditingChanged(isEditing) }
+        .onDisappear { onEditingChanged(false) }
+        .task(id: sources) { await loadDurations(sources) }
+        .task(id: selectedPhoto) {
+            guard let selectedPhoto, isEditing else { return }
+            loadingCover = true
+            defer {
+                if self.selectedPhoto == selectedPhoto { loadingCover = false }
+            }
+            do {
+                guard let data = try await selectedPhoto.loadTransferable(type: Data.self),
+                      let image = PlayerStageBackdrop.thumbnail(from: data) else {
+                    if !Task.isCancelled { coverError = "Choose a photo iOS can open." }
+                    return
+                }
+                guard !Task.isCancelled, self.selectedPhoto == selectedPhoto, isEditing else { return }
+                newCover = image
+            } catch {
+                if !Task.isCancelled { coverError = "The selected photo couldn’t be loaded." }
+            }
+        }
+        .alert("Cover Art", isPresented: Binding(
+            get: { coverError != nil },
+            set: { if !$0 { coverError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(coverError ?? "")
+        }
+        .sheet(isPresented: $addingSongs) {
+            PlaylistSongPicker(playlist: store.binding(for: current), audio: audio)
+        }
+        .sheet(isPresented: $showingMixer) {
+            NavigationStack {
+                PlaylistEditor(playlist: store.binding(for: current), audio: audio,
+                               onPlay: { showingMixer = false }) { copy in
+                    store.playlists.append(copy)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { showingMixer = false }
+                    }
+                }
+            }
+        }
+    }
+
+    private func hero(_ playlist: PlaylistMix, songs: [String: LocalSong]) -> some View {
+        let first = (draft?.entries ?? playlist.entries).lazy.compactMap { songs[$0.songKey] }.first
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                glassControl(isEditing ? "Cancel Editing" : "Back to Library", symbol: "chevron.left") {
+                    if isEditing { resetDraft() } else { dismiss() }
+                }
+                if isEditing {
+                    Spacer()
+                    Button("Save", systemImage: "paintbrush", action: saveDraft)
+                        .buttonStyle(PlayerGlassButtonStyle(tint: .cyan.opacity(0.20)))
+                        .disabled(loadingCover || draft?.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
+                } else {
+                    HStack(spacing: 8) {
+                        TextField("Search", text: $query)
+                            .focused($searching)
+                            .submitLabel(.search)
+                            .accessibilityLabel("Search playlist")
+                        if query.isEmpty {
+                            Button { searching = true } label: {
+                                Image(systemName: "magnifyingglass")
+                            }
+                            .accessibilityLabel("Search playlist")
+                        } else {
+                            Button { query = ""; searching = false } label: {
+                                Image(systemName: "xmark.circle.fill")
+                            }
+                            .accessibilityLabel("Clear search")
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .playerGlass(cornerRadius: 22, interactive: true)
+                    PlayerRoutePicker()
+                        .frame(width: 44, height: 44)
+                        .playerGlassCircle(tint: .white.opacity(0.11))
+                        .accessibilityLabel("Audio Output")
+                }
+            }
+            Spacer(minLength: 80)
+            if isEditing {
+                TextField("Playlist name", text: Binding(
+                    get: { draft?.name ?? "" },
+                    set: { draft?.name = $0 }
+                ))
+                .font(.largeTitle.bold())
+                .accessibilityLabel("Playlist name")
+                .padding(9)
+                .playerGlass(cornerRadius: 12, tint: .white.opacity(0.10))
+                PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                    if loadingCover {
+                        ProgressView().accessibilityLabel("Loading cover art")
+                    } else {
+                        Text("Change Cover Art")
+                    }
+                }
+                .buttonStyle(PlayerGlassButtonStyle())
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(playlist.name)
+                        .font(.largeTitle.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text(summary(playlist, songs: songs))
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.72))
+                }
+                controls(playlist, hasSongs: playlist.entries.contains { songs[$0.songKey] != nil })
+            }
+        }
+        .frame(maxWidth: 620)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
+        .frame(minHeight: 340)
+        .frame(maxWidth: .infinity)
+        .background {
+            PlaylistCoverArt(url: store.coverURL(playlist.coverID), preview: newCover) {
+                if let first {
+                    SongArtwork(song: first, online: !audio.offlineMode) { coverPlaceholder }
+                } else {
+                    coverPlaceholder
+                }
+            }
+            .overlay {
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(0.23), location: 0),
+                    .init(color: .clear, location: 0.32),
+                    .init(color: background.opacity(0.52), location: 0.64),
+                    .init(color: background, location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            }
+        }
+    }
+
+    private var coverPlaceholder: some View {
+        LinearGradient(colors: [Color(red: 0.04, green: 0.59, blue: 0.74), background],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay(alignment: .top) {
+                Image(systemName: "cassette")
+                    .font(.system(size: 78, weight: .light))
+                    .rotationEffect(.degrees(-25))
+                    .foregroundStyle(.white.opacity(0.64))
+                    .padding(.top, 64)
+            }
+    }
+
+    private func controls(_ playlist: PlaylistMix, hasSongs: Bool) -> some View {
+        HStack(spacing: 6) {
+            glassControl("Add Songs", symbol: "plus", tint: .cyan.opacity(0.32)) { addingSongs = true }
+            glassControl("Edit Mix", symbol: "waveform.path") { showingMixer = true }
+            glassControl("Shuffle", symbol: "shuffle") {
+                var shuffled = playlist
+                shuffled.entries.shuffle()
+                audio.playMix(shuffled)
+            }
+            .disabled(!hasSongs)
+            Menu {
+                Picker("Repeat", selection: $audio.repeatMode) {
+                    ForEach(RepeatMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+            } label: {
+                glassIcon(audio.repeatMode.symbol, tint: audio.repeatMode == .off ? nil : .cyan.opacity(0.30))
+            }
+            .accessibilityLabel("Repeat")
+            .accessibilityValue(audio.repeatMode.rawValue)
+            glassControl("Edit Playlist", symbol: "paintbrush") {
+                searching = false
+                draft = playlist
+            }
+            Spacer(minLength: 2)
+            let playing = audio.isPlayingMix(playlist.id) && audio.isPlaying
+            Button {
+                if audio.isPlayingMix(playlist.id) { audio.togglePlayback() } else { audio.playMix(playlist) }
+            } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: 25, weight: .bold))
+                    .frame(width: 62, height: 62)
+                    .playerGlassCircle(tint: .white.opacity(0.19))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(playing ? "Pause Playlist" : "Play Playlist")
+            .disabled(!hasSongs)
+        }
+    }
+
+    private func glassControl(_ name: String, symbol: String, tint: Color? = nil,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            glassIcon(symbol, tint: tint)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+    }
+
+    private func glassIcon(_ symbol: String, tint: Color?) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .semibold))
+            .frame(width: 36, height: 36)
+            .playerGlassCircle(tint: tint ?? .white.opacity(0.10))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func trackRow(_ song: LocalSong?, entry: PlaylistMix.Entry) -> some View {
+        let playing = audio.isPlayingMix(playlist.id) && audio.isPlaying
+            && audio.currentQueueEntryID == entry.id
+        return HStack(spacing: 11) {
+            ZStack {
+                if let song {
+                    SongArtwork(song: song, online: !audio.offlineMode) { trackPlaceholder }
+                } else {
+                    trackPlaceholder
+                }
+                if playing {
+                    Color.black.opacity(0.50)
+                    Image(systemName: "waveform")
+                        .foregroundStyle(.cyan)
+                }
+            }
+            .frame(width: 43, height: 43)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(song?.title ?? "Unavailable song").font(.body.weight(.semibold))
+                if let song {
+                    Text(song.artist).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(playing ? .isSelected : [])
+    }
+
+    private var trackPlaceholder: some View {
+        Image(systemName: "music.note")
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.white.opacity(0.17))
+    }
+
+    private func summary(_ playlist: PlaylistMix, songs: [String: LocalSong]) -> String {
+        let count = playlist.entries.count
+        let label = count == 1 ? "1 song" : "\(count) songs"
+        let lengths = playlist.entries.compactMap { songs[$0.songKey].flatMap { durations[$0.url] } }
+        guard count > 0, lengths.count == count else { return label }
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.hour, .minute, .second]
+        formatter.maximumUnitCount = 2
+        formatter.unitsStyle = .abbreviated
+        guard let time = formatter.string(from: lengths.reduce(0, +)) else { return label }
+        return "\(label) · \(time)"
+    }
+
+    private func loadDurations(_ sources: Set<URL>) async {
+        var known = durations.filter { sources.contains($0.key) }
+        for url in sources where known[url] == nil && url.isFileURL {
+            guard !Task.isCancelled else { return }
+            let asset = AVURLAsset(url: url)
+            if let seconds = (try? await asset.load(.duration))?.seconds, seconds.isFinite, seconds > 0 {
+                known[url] = seconds
+            }
+        }
+        if !Task.isCancelled { durations = known }
+    }
+
+    private func moveTracks(from offsets: IndexSet, to destination: Int) {
+        draft?.entries.move(fromOffsets: offsets, toOffset: destination)
+    }
+
+    private func saveDraft() {
+        guard var edited = draft, let index = store.playlists.firstIndex(where: { $0.id == edited.id }) else { return }
+        edited.name = edited.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !edited.name.isEmpty, !loadingCover else { return }
+        let oldCover = edited.coverID
+        if let newCover {
+            do {
+                guard let data = newCover.jpegData(compressionQuality: 0.87) else {
+                    coverError = "The selected photo couldn’t be prepared."
+                    return
+                }
+                edited.coverID = try store.saveCover(data)
+            } catch {
+                coverError = "The playlist cover couldn’t be saved."
+                return
+            }
+        }
+        store.playlists[index] = edited
+        store.removeUnusedCover(oldCover)
+        resetDraft()
+    }
+
+    private func resetDraft() {
+        draft = nil
+        selectedPhoto = nil
+        newCover = nil
+        loadingCover = false
+    }
+}
+
 private struct PlaylistEditor: View {
     @Binding var playlist: PlaylistMix
     @ObservedObject var audio: AudioLibrary
@@ -168,7 +604,6 @@ private struct PlaylistEditor: View {
     var onCopy: (PlaylistMix) -> Void
 
     @State private var addSongs = false
-    @State private var songQuery = ""
     @State private var editing: TransitionSelection?
     @State private var export: Task<URL, Error>?
     @State private var exportProgress = 0.0
@@ -192,7 +627,6 @@ private struct PlaylistEditor: View {
                     }
                     .disabled(!playlist.entries.contains { song(for: $0) != nil })
                     Button("Add Songs", systemImage: "plus") {
-                        songQuery = ""
                         addSongs = true
                     }
                 }
@@ -286,7 +720,7 @@ private struct PlaylistEditor: View {
             }
             ToolbarItem(placement: .primaryAction) { EditButton() }
         }
-        .sheet(isPresented: $addSongs) { songPicker }
+        .sheet(isPresented: $addSongs) { PlaylistSongPicker(playlist: $playlist, audio: audio) }
         .sheet(item: $editing) { selection in
             TransitionEditor(first: selection.first, second: selection.second, audio: audio,
                              settings: Binding(
@@ -296,7 +730,15 @@ private struct PlaylistEditor: View {
         }
     }
 
-    private var songPicker: some View {
+}
+
+private struct PlaylistSongPicker: View {
+    @Binding var playlist: PlaylistMix
+    @ObservedObject var audio: AudioLibrary
+    @Environment(\.dismiss) private var dismiss
+    @State private var songQuery = ""
+
+    var body: some View {
         let addedKeys = Set(playlist.entries.map(\.songKey))
         let matches = audio.songs.filter {
             songQuery.isEmpty || $0.title.localizedStandardContains(songQuery)
@@ -333,10 +775,12 @@ private struct PlaylistEditor: View {
             }
             .searchable(text: $songQuery, prompt: "Search songs or artists")
             .navigationTitle("Add Songs")
-            .toolbar { Button("Done") { addSongs = false } }
+            .toolbar { Button("Done") { dismiss() } }
         }
     }
+}
 
+extension PlaylistEditor {
     private func arrangeByTempoAndKey() {
         let initial = playlist.entries
         let urls = initial.compactMap { song(for: $0)?.url }

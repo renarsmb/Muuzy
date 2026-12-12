@@ -100,7 +100,8 @@ struct ContentView: View {
     @State private var showingEraSettings = false
     @State private var importing = false
     @State private var showingMixes = false
-    @State private var openedPlaylist: UUID?
+    @State private var libraryPath: [UUID] = []
+    @State private var editingLibraryPlaylist = false
     @State private var seeking = false
     @State private var seekPosition: Double = 0
 
@@ -191,8 +192,8 @@ struct ContentView: View {
         .sheet(isPresented: $showingSongManagement) { ManageSongsView(audio: audio) }
         .sheet(isPresented: $showingSpotDL) { SpotDLView(audio: audio, managerStatus: $managerStatus) }
         .sheet(isPresented: $showingEraSettings) { eraSettings }
-        .sheet(isPresented: $showingMixes, onDismiss: { openedPlaylist = nil }) {
-            PlaylistMixView(store: mixStore, audio: audio, initialPlaylist: openedPlaylist) {
+        .sheet(isPresented: $showingMixes) {
+            PlaylistMixView(store: mixStore, audio: audio) {
                 showingMixes = false
             }
         }
@@ -299,7 +300,7 @@ struct ContentView: View {
 
     private func tabPage(_ item: Page) -> some View {
         VStack(spacing: 0) {
-            header
+            if item != .library { header }
             switch item {
             case .library:
                 library
@@ -320,7 +321,9 @@ struct ContentView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if item != .profile { nowPlayingPill(for: item) }
+            if item != .profile && !(item == .library && editingLibraryPlaylist) {
+                nowPlayingPill(for: item)
+            }
         }
         .background { pageBackground.ignoresSafeArea() }
     }
@@ -880,20 +883,33 @@ struct ContentView: View {
     }
 
     private var library: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                discoveryShortcut("Downloaded Songs", symbol: "arrow.down.circle.fill", color: lavender) {
-                    showingDownloads = true
-                }
-                PlaylistMixGrid(store: mixStore, audio: audio, heading: "Playlists") { id in
-                    openedPlaylist = id
-                    showingMixes = true
+        NavigationStack(path: $libraryPath) {
+            VStack(spacing: 0) {
+                header
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        discoveryShortcut("Downloaded Songs", symbol: "arrow.down.circle.fill", color: lavender) {
+                            showingDownloads = true
+                        }
+                        PlaylistMixGrid(store: mixStore, audio: audio, heading: "Playlists") { id in
+                            libraryPath.append(id)
+                        }
+                    }
+                    .frame(maxWidth: 620)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity)
                 }
             }
-            .frame(maxWidth: 620)
-            .padding(.horizontal, 22)
-            .padding(.vertical, 16)
-            .frame(maxWidth: .infinity)
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: UUID.self) { id in
+                if let playlist = mixStore.playlists.first(where: { $0.id == id }) {
+                    LibraryPlaylistView(store: mixStore, audio: audio, playlist: playlist) { editing in
+                        editingLibraryPlaylist = editing
+                    }
+                    .toolbar(.hidden, for: .navigationBar)
+                }
+            }
         }
     }
 
@@ -1202,7 +1218,7 @@ struct ContentView: View {
 }
 
 
-private struct PlayerRoutePicker: UIViewRepresentable {
+struct PlayerRoutePicker: UIViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
 
     func makeUIView(context: Context) -> AVRoutePickerView {

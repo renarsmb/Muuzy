@@ -163,11 +163,12 @@ struct PlaylistMix: Codable, Identifiable {
 
     var id = UUID()
     var name: String
+    var coverID: UUID?
     var entries: [Entry] = []
     var transitions: [Pair: MixTransition] = [:]
 
     func editableCopy() -> Self {
-        Self(name: "\(name) Copy", entries: entries, transitions: transitions)
+        Self(name: "\(name) Copy", coverID: coverID, entries: entries, transitions: transitions)
     }
 }
 
@@ -187,5 +188,27 @@ final class PlaylistMixStore: ObservableObject {
         self.defaults = defaults
         playlists = defaults.data(forKey: key)
             .flatMap { try? JSONDecoder().decode([PlaylistMix].self, from: $0) } ?? []
+    }
+
+    func coverURL(_ id: UUID?) -> URL? {
+        id.map(coverFileURL)
+    }
+
+    private func coverFileURL(_ id: UUID) -> URL {
+        return URL.applicationSupportDirectory.appending(component: "PlaylistCovers", directoryHint: .isDirectory)
+            .appending(component: "\(id.uuidString).jpg")
+    }
+
+    func saveCover(_ data: Data) throws -> UUID {
+        let id = UUID()
+        let url = coverFileURL(id)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+        return id
+    }
+
+    func removeUnusedCover(_ id: UUID?) {
+        guard let id, !playlists.contains(where: { $0.coverID == id }) else { return }
+        try? FileManager.default.removeItem(at: coverFileURL(id))
     }
 }
