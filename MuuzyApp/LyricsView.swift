@@ -313,8 +313,8 @@ private struct KaraokeWordRenderer: TextRenderer {
 }
 
 struct PlayerLyricPreview: View {
+    @ObservedObject var audio: AudioLibrary
     let phase: PlayerLyrics.Phase
-    let time: Double
     let tint: Color
     let open: () -> Void
 
@@ -333,11 +333,11 @@ struct PlayerLyricPreview: View {
 
                 switch phase {
                 case .loading:
-                    previewContent("Finding lyrics…")
+                    MiniLyricSlots(lines: .init(primary: "Finding lyrics…"))
                 case .unavailable:
-                    previewContent("No lyrics found")
+                    MiniLyricSlots(lines: .init(primary: "No lyrics found"))
                 case .failed:
-                    previewContent("Couldn’t load lyrics")
+                    MiniLyricSlots(lines: .init(primary: "Couldn’t load lyrics"))
                 case .available(let lyrics):
                     previewLines(lyrics)
                 }
@@ -355,28 +355,100 @@ struct PlayerLyricPreview: View {
     @ViewBuilder
     private func previewLines(_ lyrics: SongLyrics) -> some View {
         if lyrics.lines.isEmpty {
-            previewContent(lyrics.plainText ?? "")
+            MiniLyricSlots(lines: .init(primary: lyrics.plainText ?? ""))
         } else {
-            let active = lyrics.activeLine(at: time)?.id
             let lines = lyrics.lines.filter { !$0.text.isEmpty }
-            let start = lines.firstIndex { $0.id == active }
-                ?? lines.firstIndex { $0.start > time } ?? lines.startIndex
-            let excerpt = lines.dropFirst(start).prefix(2)
-            previewContent(excerpt.first?.text ?? "", next: excerpt.dropFirst().first?.text ?? "")
+            let wordTimed = lines.contains {
+                $0.wordStarts?.contains { $0 != nil } == true || $0.beats?.isEmpty == false
+            }
+            TimelineView(.animation(minimumInterval: 1.0 / 30,
+                                   paused: !wordTimed || !audio.isPlaying || audio.buffering)) { _ in
+                let time = wordTimed ? audio.lyricPlaybackTime : audio.time
+                let active = lyrics.activeLine(at: time)?.id
+                let start = lines.firstIndex { $0.id == active }
+                    ?? lines.firstIndex { $0.start > time } ?? lines.startIndex
+                let excerpt = lines.dropFirst(start).prefix(2)
+                let main = excerpt.first
+                MiniLyricAnimation(lines: .init(primary: main?.text ?? "", next: excerpt.dropFirst().first?.text ?? "",
+                                                lineID: main?.id, wordStarts: main?.wordTimings ?? []), time: time)
+            }
         }
     }
+}
 
-    private func previewContent(_ text: String, next: String = "") -> some View {
+private struct MiniLyricLines: Equatable {
+    let primary: String
+    var next = ""
+    var lineID: Int? = nil
+    var wordStarts: [TimeInterval?] = []
+}
+
+private struct MiniLyricAnimation: View {
+    let lines: MiniLyricLines
+    let time: TimeInterval
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var displayed: MiniLyricLines?
+    @State private var previous: MiniLyricLines?
+    @State private var position = 0.0
+    @State private var start = -1.0
+
+    var body: some View {
+        MiniLyricSlide(previous: previous, current: displayed ?? lines, time: time, position: position, start: start)
+            .onChange(of: lines, initial: true) { _, incoming in
+                guard let displayed, !reduceMotion else {
+                    self.displayed = incoming
+                    previous = nil
+                    return
+                }
+                withAnimation(.easeInOut(duration: 0.30)) {
+                    previous = displayed
+                    self.displayed = incoming
+                    start = position
+                    position += 1
+                }
+            }
+    }
+}
+
+private struct MiniLyricSlide: View, Animatable {
+    let previous: MiniLyricLines?
+    let current: MiniLyricLines
+    let time: TimeInterval
+    var position: Double
+    let start: Double
+
+    var animatableData: Double {
+        get { position }
+        set { position = newValue }
+    }
+
+    var body: some View {
+        let progress = min(1, max(0, position - start))
+        let incoming = previous == nil || progress >= 0.5
+        let visibility = previous == nil ? 1 : abs(2 * progress - 1)
+        MiniLyricSlots(lines: incoming ? current : previous ?? current, time: time)
+            .offset(y: incoming ? 7 * (1 - visibility) : -7 * (1 - visibility))
+            .opacity(visibility)
+            .clipped()
+    }
+}
+
+private struct MiniLyricSlots: View {
+    let lines: MiniLyricLines
+    var time: TimeInterval = 0
+
+    var body: some View {
         VStack(spacing: 4) {
-            Text(verbatim: text.isEmpty ? " " : text)
+            KaraokeLyricText(text: lines.primary.isEmpty ? " " : lines.primary,
+                             wordStarts: lines.wordStarts, time: time, tint: .white)
                 .font(.headline.weight(.semibold))
                 .lineLimit(2, reservesSpace: true)
-                .accessibilityHidden(text.isEmpty)
-            Text(verbatim: next.isEmpty ? " " : next)
+                .accessibilityHidden(lines.primary.isEmpty)
+            Text(verbatim: lines.next.isEmpty ? " " : lines.next)
                 .font(.headline)
                 .foregroundStyle(.secondary)
                 .lineLimit(1, reservesSpace: true)
-                .accessibilityHidden(next.isEmpty)
+                .accessibilityHidden(lines.next.isEmpty)
         }
         .multilineTextAlignment(.center)
         .truncationMode(.tail)

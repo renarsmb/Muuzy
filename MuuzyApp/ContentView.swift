@@ -706,7 +706,7 @@ struct ContentView: View {
                     .padding(.top, 8)
             }
             if let song = audio.selected {
-                PlayerLyricPreview(phase: playerLyrics.phase(for: song), time: audio.time,
+                PlayerLyricPreview(audio: audio, phase: playerLyrics.phase(for: song),
                                    tint: .white.opacity(0.06)) {
                     setShowingLyrics(true)
                 }
