@@ -642,8 +642,7 @@ struct ContentView: View {
                         .font(.system(size: control == .playback ? 27 : 21, weight: .semibold))
                         .frame(width: control == .playback ? 68 : 51,
                                height: control == .playback ? 68 : 51)
-                        .playerGlass(cornerRadius: 34, interactive: true,
-                                     tint: control == .playback ? .white.opacity(0.22) : .white.opacity(0.08))
+                        .playerGlassCircle(tint: control == .playback ? .white.opacity(0.22) : .white.opacity(0.08))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(control.label(playing: audio.isPlaying))

@@ -171,8 +171,7 @@ final class AudioLibrary: ObservableObject {
         let destination: Int
         let beganAt: Double
         let duration: Double
-        let curve: MixCurve
-        let effect: MixEffect
+        let settings: MixTransition
     }
 
     private let engine = AVAudioEngine()
@@ -183,6 +182,7 @@ final class AudioLibrary: ObservableObject {
     private var progressTicker: AnyCancellable?
     private var activeMixID: UUID?
     private var mixTransitions: [PlaylistMix.Pair: MixTransition] = [:]
+    private var mixDurations: [URL: Double] = [:]
     private var queueBeforePreview: PlaybackQueue?
     private var isPreview = false
     private var previewStop: Double?
@@ -476,6 +476,12 @@ final class AudioLibrary: ObservableObject {
         }
     }
 
+    func saveRenderedMix(_ url: URL, name: String) throws {
+        _ = try OfflineMusicFiles.saveDownloadedFile(url, extension: "m4a", title: name, artist: "Muuzy Mix")
+        reload()
+        showDownloadNotice(succeeded: true)
+    }
+
     func reportBrowserDownloadFailure(_: String) {
         showDownloadNotice(succeeded: false)
     }
@@ -749,7 +755,7 @@ final class AudioLibrary: ObservableObject {
         startEntry(at: position, playing: !preview)
         if preview {
             if let player, let next = nextIndex(), let settings = transition(from: position, to: next) {
-                seek(to: max(transitionStart(for: player, settings: settings) - 3, 0))
+                seek(to: max(transitionStart(for: player, settings: settings, destination: next) - 3, 0))
             }
             resumePlayback()
         }
@@ -804,7 +810,7 @@ final class AudioLibrary: ObservableObject {
                 stopStream()
                 if let transition, index == start {
                     player?.rate = transition.tempoRate
-                    seek(to: min(transition.cuePoint, max(duration - 0.25, 0)))
+                    seek(to: transition.incomingStart(in: duration))
                 }
             } else {
                 failedEntries.insert(item.id)
@@ -1170,7 +1176,7 @@ final class AudioLibrary: ObservableObject {
         fade = nil
         if mixingInto != nil { mixingInto = nil }
         player?.volume = 1
-        player?.applyHighPass(nil)
+        player?.applyMixTone()
     }
 
     private func transition(from index: Int, to destination: Int) -> MixTransition? {
@@ -1185,11 +1191,20 @@ final class AudioLibrary: ObservableObject {
         return autoMix && !isPreview ? MixTransition(automatic: false, duration: 4) : nil
     }
 
-    private func transitionStart(for outgoing: MixDeck, settings: MixTransition) -> Double {
-        let tail = min(settings.trimmedTail, max(outgoing.duration - 0.25, 0))
-        let available = outgoing.duration - tail
-        let overlap = min(settings.overlap * Double(outgoing.rate), available * 0.7)
-        return available - overlap
+    private func transitionStart(for outgoing: MixDeck, settings: MixTransition, destination: Int) -> Double {
+        let available = settings.outgoingEnd(in: outgoing.duration)
+        let url = resolvedSong(playbackQueue.entries[destination].song).url
+        let incomingDuration: Double
+        if let cached = mixDurations[url] {
+            incomingDuration = cached
+        } else {
+            let file = try? AVAudioFile(forReading: url)
+            incomingDuration = file.map { Double($0.length) / $0.processingFormat.sampleRate } ?? .infinity
+            mixDurations[url] = incomingDuration
+        }
+        let remainingIncoming = (incomingDuration - settings.incomingStart(in: incomingDuration)) / Double(settings.tempoRate)
+        let overlap = settings.overlapLength(outgoing: available / Double(outgoing.rate), incoming: remainingIncoming)
+        return available - overlap * Double(outgoing.rate)
     }
 
     private func updateMix() {
@@ -1204,12 +1219,7 @@ final class AudioLibrary: ObservableObject {
             if progress >= 1 {
                 finishFade(fade)
             } else {
-                let volumes = fade.curve.volumes(at: progress)
-                player.volume = volumes.outgoing
-                fade.incoming.volume = volumes.incoming
-                let filters = fade.effect.filters(at: progress)
-                player.applyHighPass(filters.outgoing)
-                fade.incoming.applyHighPass(filters.incoming)
+                apply(fade.settings.automation(at: progress), outgoing: player, incoming: fade.incoming)
             }
             return
         }
@@ -1217,7 +1227,7 @@ final class AudioLibrary: ObservableObject {
         guard isPreview || (repeatMode != .once && repeatMode != .song),
               let destination = nextIndex(), blockedFade != playbackQueue.entries[destination].id,
               let settings = transition(from: index, to: destination),
-              player.currentTime >= transitionStart(for: player, settings: settings) else { return }
+              player.currentTime >= transitionStart(for: player, settings: settings, destination: destination) else { return }
         beginTransition(to: destination, from: player, settings: settings)
     }
 
@@ -1226,8 +1236,8 @@ final class AudioLibrary: ObservableObject {
         do {
             let incoming = try makePlayer(for: resolvedSong(entry.song))
             incoming.rate = settings.tempoRate
-            incoming.currentTime = min(settings.cuePoint, max(incoming.duration - 0.25, 0))
-            let remaining = (outgoing.duration - settings.trimmedTail - outgoing.currentTime)
+            incoming.currentTime = settings.incomingStart(in: incoming.duration)
+            let remaining = (settings.outgoingEnd(in: outgoing.duration) - outgoing.currentTime)
                 / Double(outgoing.rate)
             let incomingTime = (incoming.duration - incoming.currentTime) / Double(incoming.rate)
             let overlap = min(settings.overlap, remaining, incomingTime * 0.7)
@@ -1241,21 +1251,25 @@ final class AudioLibrary: ObservableObject {
                 return
             }
             incoming.volume = 0
-            let effect = settings.automatic ? MixEffect.none : (settings.effect ?? .none)
             guard incoming.play() else {
                 incoming.disconnect()
                 blockedFade = entry.id
                 return
             }
-            let initialFilters = effect.filters(at: 0)
-            outgoing.applyHighPass(initialFilters.outgoing)
-            incoming.applyHighPass(initialFilters.incoming)
+            apply(settings.automation(at: 0), outgoing: outgoing, incoming: incoming)
             fade = Fade(incoming: incoming, destination: index, beganAt: outgoing.currentTime,
-                        duration: overlap * Double(outgoing.rate), curve: settings.envelope, effect: effect)
+                        duration: overlap * Double(outgoing.rate), settings: settings)
             mixingInto = entry.song.title
         } catch {
             blockedFade = entry.id
         }
+    }
+
+    private func apply(_ automation: MixAutomation, outgoing: MixDeck, incoming: MixDeck) {
+        outgoing.volume = min(automation.outgoingGain, 1)
+        incoming.volume = min(automation.incomingGain, 1)
+        outgoing.applyMixTone(automation.outgoingTone)
+        incoming.applyMixTone(automation.incomingTone)
     }
 
     private func finishFade(_ fade: Fade) {
@@ -1265,7 +1279,7 @@ final class AudioLibrary: ObservableObject {
 
     private func promote(_ incoming: MixDeck, to index: Int) {
         incoming.volume = 1
-        incoming.applyHighPass(nil)
+        incoming.applyMixTone()
         replacePlayer(incoming, song: resolvedSong(playbackQueue.entries[index].song))
         playbackQueue.select(index)
         blockedFade = nil

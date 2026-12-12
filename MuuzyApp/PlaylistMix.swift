@@ -24,19 +24,56 @@ enum MixEffect: String, Codable, CaseIterable, Identifiable {
     case none = "None"
     case bassSwap = "Bass swap"
     case filterRise = "Filter rise"
+    case lowPass = "Low-pass sweep"
 
     var id: Self { self }
 
-    func filters(at progress: Double) -> (outgoing: Float?, incoming: Float?) {
-        let p = Float(min(max(progress, 0), 1))
-        switch self {
-        case .none: return (nil, nil)
-        case .bassSwap:
-            return (25 + 180 * min(p * 2, 1), 25 + 180 * min((1 - p) * 2, 1))
-        case .filterRise:
-            return (25 + 1_000 * p * p, 25 + 800 * (1 - p) * (1 - p))
+}
+
+enum MixPreset: String, CaseIterable, Identifiable {
+    case auto = "Auto", blend = "Blend", fade = "Fade", rise = "Rise", bassSwap = "Bass Swap", dip = "Dip", cut = "Cut"
+
+    var id: Self { self }
+
+    func apply(to transition: inout MixTransition) {
+        transition.automatic = self == .auto
+        transition.effect = switch self {
+        case .rise: .filterRise
+        case .bassSwap: .bassSwap
+        default: MixEffect.none
         }
+        transition.curve = switch self {
+        case .fade: .linear
+        case .dip: .fadeThrough
+        case .cut: .cut
+        default: .equalPower
+        }
+        transition.duration = self == .rise ? 8 : 6
+        transition.outgoing = nil
+        transition.incoming = nil
     }
+}
+
+struct MixChannel: Codable, Equatable {
+    var gain = 0.0
+    var bass = 0.0
+    var mid = 0.0
+    var treble = 0.0
+}
+
+struct MixTone {
+    var bass: Float = 0
+    var mid: Float = 0
+    var treble: Float = 0
+    var highPass: Float? = nil
+    var lowPass: Float? = nil
+}
+
+struct MixAutomation {
+    let outgoingGain: Float
+    let incomingGain: Float
+    let outgoingTone: MixTone
+    let incomingTone: MixTone
 }
 
 struct MixTransition: Codable, Equatable {
@@ -49,6 +86,9 @@ struct MixTransition: Codable, Equatable {
     var outgoingBPM = 120.0
     var incomingBPM = 120.0
     var effect: MixEffect? = nil
+    var outgoing: MixChannel? = nil
+    var incoming: MixChannel? = nil
+    var effectStrength: Double? = nil
 
     var overlap: Double {
         automatic ? Self.defaultOverlap : (curve == .cut ? 0 : duration)
@@ -60,6 +100,51 @@ struct MixTransition: Codable, Equatable {
     var tempoRate: Float {
         guard matchTempo, outgoingBPM > 0, incomingBPM > 0 else { return 1 }
         return Float(min(max(outgoingBPM / incomingBPM, 0.75), 1.33))
+    }
+
+    func incomingStart(in length: Double) -> Double {
+        min(max(cuePoint, 0), max(length - 0.25, 0))
+    }
+
+    func outgoingEnd(in length: Double, startingAt start: Double = 0) -> Double {
+        length - min(max(trimmedTail, 0), max(length - start - 0.25, 0))
+    }
+
+    func overlapLength(outgoing: Double, incoming: Double) -> Double {
+        let seconds = max(0, min(overlap, outgoing * 0.7, incoming * 0.7))
+        return seconds >= 0.08 ? seconds : 0
+    }
+
+    func automation(at progress: Double) -> MixAutomation {
+        let p = min(max(progress, 0), 1)
+        let volumes = envelope.volumes(at: p)
+        let first = automatic ? MixChannel() : (outgoing ?? MixChannel())
+        let second = automatic ? MixChannel() : (incoming ?? MixChannel())
+        func tone(_ channel: MixChannel, amount: Double) -> MixTone {
+            MixTone(bass: Float(channel.bass * amount), mid: Float(channel.mid * amount),
+                    treble: Float(channel.treble * amount))
+        }
+        var a = tone(first, amount: p)
+        var b = tone(second, amount: 1 - p)
+        let strength = Float(min(max(effectStrength ?? 1, 0), 1))
+        let t = Float(p)
+        if !automatic && strength > 0 {
+            switch effect ?? .none {
+            case .none: break
+            case .bassSwap:
+                a.bass -= 14 * min(t * 2, 1) * strength
+                b.bass -= 14 * min((1 - t) * 2, 1) * strength
+            case .filterRise:
+                a.highPass = 25 + 1_400 * t * t * strength
+                b.highPass = 25 + 1_100 * (1 - t) * (1 - t) * strength
+            case .lowPass:
+                a.lowPass = 18_000 * pow(Float(0.035), t * strength)
+                b.lowPass = 18_000 * pow(Float(0.035), (1 - t) * strength)
+            }
+        }
+        return MixAutomation(outgoingGain: volumes.outgoing * Float(pow(10, first.gain * p / 20)),
+                             incomingGain: volumes.incoming * Float(pow(10, second.gain * (1 - p) / 20)),
+                             outgoingTone: a, incomingTone: b)
     }
 
     private static let defaultOverlap = 6.0
@@ -80,6 +165,10 @@ struct PlaylistMix: Codable, Identifiable {
     var name: String
     var entries: [Entry] = []
     var transitions: [Pair: MixTransition] = [:]
+
+    func editableCopy() -> Self {
+        Self(name: "\(name) Copy", entries: entries, transitions: transitions)
+    }
 }
 
 final class PlaylistMixStore: ObservableObject {

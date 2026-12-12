@@ -1,12 +1,39 @@
 import AVFoundation
 import Foundation
 
+extension AVAudioUnitEQ {
+    static func mixEqualizer() -> AVAudioUnitEQ {
+        let equalizer = AVAudioUnitEQ(numberOfBands: 5)
+        let bands: [(AVAudioUnitEQFilterType, Float)] = [
+            (.highPass, 25), (.lowPass, 18_000), (.lowShelf, 165), (.parametric, 1_000), (.highShelf, 4_800)
+        ]
+        for (band, configuration) in zip(equalizer.bands, bands) {
+            band.filterType = configuration.0
+            band.frequency = configuration.1
+            band.bandwidth = 1.1
+            band.bypass = true
+        }
+        return equalizer
+    }
+
+    func applyMixTone(_ tone: MixTone) {
+        for (band, frequency) in zip(bands.prefix(2), [tone.highPass, tone.lowPass]) {
+            if let frequency { band.frequency = frequency }
+            band.bypass = frequency == nil
+        }
+        for (band, gain) in zip(bands.dropFirst(2), [tone.bass, tone.mid, tone.treble]) {
+            band.gain = min(max(gain, -24), 12)
+            band.bypass = abs(gain) < 0.01
+        }
+    }
+}
+
 @MainActor
 final class MixDeck {
     private let file: AVAudioFile
     private let node = AVAudioPlayerNode()
     private let speed = AVAudioUnitTimePitch()
-    private let filter = AVAudioUnitEQ(numberOfBands: 1)
+    private let filter = AVAudioUnitEQ.mixEqualizer()
     private let engine: AVAudioEngine
     private var startFrame: AVAudioFramePosition = 0
     private var scheduled = false
@@ -49,10 +76,6 @@ final class MixDeck {
         duration = Double(file.length) / file.processingFormat.sampleRate
         self.engine = engine
 
-        let band = filter.bands[0]
-        band.filterType = .highPass
-        band.frequency = 25
-        band.bypass = true
         let units: [AVAudioNode] = [node, speed, filter]
         for unit in units { engine.attach(unit) }
         let format = file.processingFormat
@@ -106,13 +129,7 @@ final class MixDeck {
         engine.detach(filter)
     }
 
-    func applyHighPass(_ frequency: Float?) {
-        let band = filter.bands[0]
-        if let frequency {
-            band.frequency = frequency
-            band.bypass = false
-        } else {
-            band.bypass = true
-        }
+    func applyMixTone(_ tone: MixTone = MixTone()) {
+        filter.applyMixTone(tone)
     }
 }

@@ -33,10 +33,9 @@ Open **Now Playing → Queue** to see what’s coming up, remove a song, turn on
 
 Open **Library → Playlist Mix**, create a playlist, and add songs from your local library. Use **Edit** to reorder the tracks. Each track pair has its own transition settings.
 
-- **Auto Crossfade** makes an equal-power blend of up to six seconds. Short clips use a shorter blend.
-- Turn Auto Crossfade off to choose an equal-power or linear blend, a dip, or a cut. Choose a bass swap or filter rise for an overlap. Adjust how much of the first song to skip and where the second song enters.
-- Check the cue markers on the waveforms. Enable **Match Tempo** and enter BPMs manually or use the estimates when available.
-- Use **Preview Transition** to hear the handoff before playing the full mix.
+- **Transition Studio** shows both waveforms on a shared timeline. Drag the tail and cue handles or use precise trim sliders. Use a preset, set the overlap in seconds or bars, and preview the handoff before saving it.
+- Shape the blend with volume curves, per-track gain and three-band EQ, and high-pass and low-pass sweeps. Estimated BPM and key are shown when available. Use **Match Tempo**, beat snapping, and **Reorder by Tempo & Key** to refine the timing and track order.
+- **Make Editable Copy** saves another mix with its own order and transitions. **Render to Library** saves a separate AAC file in **Library → Downloads** with the trims, tempo, overlaps, and processing applied. Both actions keep the source audio files intact.
 
 ## Playback without a subscription
 

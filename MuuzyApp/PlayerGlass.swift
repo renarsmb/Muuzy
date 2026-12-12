@@ -11,6 +11,12 @@ extension View {
         GlassEffectContainer(spacing: spacing) { self }
     }
 
+    func playerGlassCircle(tint: Color? = nil) -> some View {
+        let glass = tint.map { Glass.regular.tint($0) } ?? .regular
+        return glassEffect(glass.interactive(), in: Circle())
+            .contentShape(Circle())
+    }
+
     func glassListBackground() -> some View {
         scrollContentBackground(.hidden)
             .background { PlayerGlassBackdrop().ignoresSafeArea() }

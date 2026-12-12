@@ -17,7 +17,9 @@ struct PlaylistMixView: View {
                 }
                 ForEach($store.playlists) { $playlist in
                     NavigationLink {
-                        PlaylistEditor(playlist: $playlist, audio: audio, onPlay: onPlay)
+                        PlaylistEditor(playlist: $playlist, audio: audio, onPlay: onPlay) { copy in
+                            store.playlists.append(copy)
+                        }
                     } label: {
                         Label(playlist.name, systemImage: "music.note.list")
                     }
@@ -55,9 +57,14 @@ private struct PlaylistEditor: View {
     @Binding var playlist: PlaylistMix
     @ObservedObject var audio: AudioLibrary
     var onPlay: () -> Void
+    var onCopy: (PlaylistMix) -> Void
 
     @State private var addSongs = false
     @State private var editing: TransitionSelection?
+    @State private var export: Task<URL, Error>?
+    @State private var exportProgress = 0.0
+    @State private var exportMessage: String?
+    @State private var arrange: Task<[Int], Error>?
 
     private struct TransitionSelection: Identifiable {
         let pair: PlaylistMix.Pair
@@ -81,6 +88,18 @@ private struct PlaylistEditor: View {
                     addSongs = true
                 } label: {
                     Label("Add Songs", systemImage: "plus")
+                }
+                Button("Make Editable Copy", systemImage: "plus.square.on.square") {
+                    let copy = playlist.editableCopy()
+                    onCopy(copy)
+                    exportMessage = "Saved \(copy.name) in Playlist Mix."
+                }
+                if let arrange {
+                    ProgressView("Analyzing tempo and key…")
+                    Button("Cancel Reorder", role: .cancel) { arrange.cancel() }
+                } else {
+                    Button("Reorder by Tempo & Key", systemImage: "arrow.up.arrow.down") { arrangeByTempoAndKey() }
+                        .disabled(playlist.entries.count < 3 || playlist.entries.contains { song(for: $0)?.url.isFileURL != true })
                 }
             }
             Section("Track order") {
@@ -118,6 +137,16 @@ private struct PlaylistEditor: View {
                         }
                     }
                 }
+            }
+            Section("Audio Copy") {
+                if let export {
+                    ProgressView("Rendering mix…", value: exportProgress)
+                    Button("Cancel Render", role: .cancel) { export.cancel() }
+                } else {
+                    Button("Render to Library", systemImage: "waveform") { renderCopy() }
+                        .disabled(playlist.entries.isEmpty || playlist.entries.contains { song(for: $0)?.url.isFileURL != true })
+                }
+                if let exportMessage { Text(exportMessage).font(.footnote).foregroundStyle(.secondary) }
             }
         }
         .glassListBackground()
@@ -158,6 +187,61 @@ private struct PlaylistEditor: View {
         }
     }
 
+    private func arrangeByTempoAndKey() {
+        let initial = playlist.entries
+        let urls = initial.compactMap { song(for: $0)?.url }
+        guard urls.count == initial.count else { return }
+        exportMessage = nil
+        let worker = Task.detached(priority: .userInitiated) { try MixAnalysis.compatibleOrder(urls) }
+        arrange = worker
+        Task { @MainActor in
+            defer { arrange = nil }
+            do {
+                let order = try await worker.value
+                guard playlist.entries.map(\.id) == initial.map(\.id) else {
+                    exportMessage = "Track order changed while analyzing. Try reordering again."
+                    return
+                }
+                playlist.entries = order.map { initial[$0] }
+                exportMessage = "Applied the suggested order."
+            } catch is CancellationError {
+                exportMessage = "Reorder canceled."
+            } catch {
+                exportMessage = "Couldn’t analyze all tracks. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func renderCopy() {
+        let urls = playlist.entries.compactMap { song(for: $0)?.url }
+        guard !urls.isEmpty, urls.count == playlist.entries.count else { return }
+        let transitions = zip(playlist.entries, playlist.entries.dropFirst()).map { outgoing, incoming in
+            playlist.transitions[.init(outgoing: outgoing.id, incoming: incoming.id)] ?? MixTransition()
+        }
+        let name = "\(playlist.name) Mix"
+        exportProgress = 0
+        exportMessage = nil
+        let worker = Task.detached(priority: .userInitiated) {
+            try MixRender.render(urls: urls, transitions: transitions) { fraction in
+                Task { @MainActor in exportProgress = fraction }
+            }
+        }
+        export = worker
+        Task { @MainActor in
+            defer { export = nil }
+            do {
+                let url = try await worker.value
+                defer { try? FileManager.default.removeItem(at: url) }
+                try audio.saveRenderedMix(url, name: name)
+                exportMessage = "Saved \(name) in Library → Downloads."
+            } catch is CancellationError {
+                exportMessage = "Render canceled."
+            } catch {
+                exportMessage = "Couldn’t render the mix. \(error.localizedDescription)"
+            }
+        }
+    }
+
     private func song(for entry: PlaylistMix.Entry) -> LocalSong? {
         audio.songs.first { $0.libraryKey == entry.songKey }
     }
@@ -180,147 +264,363 @@ private struct TransitionEditor: View {
     @Binding var settings: MixTransition
 
     @Environment(\.dismiss) private var dismiss
+    @State private var draft: MixTransition
     @State private var firstAnalysis: MixAnalysis?
     @State private var secondAnalysis: MixAnalysis?
     @State private var previewID: UUID?
+    @State private var panel = Panel.trim
+    @State private var snap = false
+    @State private var dragStart: Double?
+
+    private enum Panel: String, CaseIterable, Identifiable {
+        case trim = "Trim", volume = "Volume", eq = "EQ", effects = "Effects", tempo = "Tempo"
+        var id: Self { self }
+    }
+
+    private let outgoingColor = Color(red: 0.96, green: 0.60, blue: 0.32)
+    private let incomingColor = Color(red: 0.52, green: 0.79, blue: 0.91)
+
+    init(first: LocalSong, second: LocalSong, audio: AudioLibrary, settings: Binding<MixTransition>) {
+        self.first = first
+        self.second = second
+        self.audio = audio
+        self._settings = settings
+        self._draft = State(initialValue: settings.wrappedValue)
+    }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Waveforms") {
-                    waveform(first, analysis: firstAnalysis, cue: outgoingMarker)
-                    waveform(second, analysis: secondAnalysis, cue: incomingMarker)
-                }
-                Section("Transition") {
-                    Toggle("Auto Crossfade", isOn: $settings.automatic)
-                    if !settings.automatic {
-                        Picker("Fade curve", selection: $settings.curve) {
-                            ForEach(MixCurve.allCases) { curve in Text(curve.rawValue).tag(curve) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 15) {
+                    trackStrip(first, analysis: firstAnalysis, role: "Outgoing", color: outgoingColor)
+                    timeline
+                    trackStrip(second, analysis: secondAnalysis, role: "Incoming", color: incomingColor)
+                    HStack {
+                        Button(action: preview) {
+                            Label(isPreviewing ? "Stop Preview" : "Preview Handoff",
+                                  systemImage: isPreviewing ? "stop.fill" : "play.fill")
                         }
-                        if settings.curve != .cut {
-                            secondsSlider("Overlap", value: $settings.duration, range: 0.5...20)
-                            Picker("Effect", selection: Binding(
-                                get: { settings.effect ?? .none },
-                                set: { settings.effect = $0 }
-                            )) {
-                                ForEach(MixEffect.allCases) { effect in Text(effect.rawValue).tag(effect) }
+                        .buttonStyle(PlayerGlassButtonStyle(tint: .white.opacity(0.1)))
+                        Spacer()
+                        Menu {
+                            ForEach([1, 2, 4, 8], id: \.self) { bars in
+                                Button(bars == 1 ? "1 bar" : "\(bars) bars") {
+                                    customize()
+                                    if draft.curve == .cut { draft.curve = .equalPower }
+                                    draft.duration = min(Double(bars * 4) * 60 / outgoingBPM, 32)
+                                }
                             }
+                        } label: {
+                            Label(draft.overlap.formatted(.number.precision(.fractionLength(1))) + " s",
+                                  systemImage: "metronome")
+                                .font(.subheadline.monospacedDigit())
+                                .padding(9)
+                                .playerGlass(cornerRadius: 16, interactive: true)
                         }
-                        secondsSlider("Skip end of first song", value: $settings.tail, range: 0...30)
-                        secondsSlider("Start second song at", value: $settings.cue, range: 0...30)
+                        .accessibilityLabel("Overlap length in bars")
                     }
-                    Toggle("Match Tempo", isOn: $settings.matchTempo)
-                    if settings.matchTempo {
-                        Stepper("First song: \(Int(settings.outgoingBPM)) BPM", value: $settings.outgoingBPM,
-                                in: 50...220)
-                        Stepper("Second song: \(Int(settings.incomingBPM)) BPM", value: $settings.incomingBPM,
-                                in: 50...220)
-                        if let firstBPM = firstAnalysis?.bpm, let secondBPM = secondAnalysis?.bpm {
-                            Button("Use Estimated BPMs") {
-                                settings.outgoingBPM = firstBPM
-                                settings.incomingBPM = secondBPM
-                            }
-                        }
+                    presets
+                    Picker("Transition controls", selection: $panel) {
+                        ForEach(Panel.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    .pickerStyle(.segmented)
+                    panelControls
+                        .padding(13)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
                 }
-                Section {
-                    Button {
-                        let outgoing = PlaylistMix.Entry(songKey: first.libraryKey)
-                        let incoming = PlaylistMix.Entry(songKey: second.libraryKey)
-                        let preview = PlaylistMix(name: "Transition Preview", entries: [outgoing, incoming],
-                                                  transitions: [.init(outgoing: outgoing.id, incoming: incoming.id): settings])
-                        previewID = preview.id
-                        audio.playMix(preview, preview: true)
-                    } label: {
-                        Label("Preview Transition", systemImage: "headphones")
-                    }
-                    if let previewID, audio.isPlayingMix(previewID), audio.isPlaying {
-                        Button("Stop Preview", role: .cancel) { audio.endPreview(previewID) }
-                    }
+                .frame(maxWidth: 620)
+                .padding(16)
+                .frame(maxWidth: .infinity)
+            }
+            .background { Color(red: 0.08, green: 0.10, blue: 0.14).ignoresSafeArea() }
+            .navigationTitle("Transition Studio")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { settings = draft; dismiss() }
                 }
             }
-            .glassListBackground()
-            .navigationTitle("Edit Transition")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
         }
+        .preferredColorScheme(.dark)
         .task {
             async let outgoing = analyze(first.url)
             async let incoming = analyze(second.url)
             (firstAnalysis, secondAnalysis) = await (outgoing, incoming)
         }
-        .onDisappear {
-            if let previewID { audio.endPreview(previewID) }
+        .onDisappear { if let previewID { audio.endPreview(previewID) } }
+    }
+
+    private var isPreviewing: Bool {
+        previewID.map { audio.isPlayingMix($0) && audio.isPlaying } ?? false
+    }
+
+    private var outgoingBPM: Double { draft.matchTempo ? draft.outgoingBPM : (firstAnalysis?.bpm ?? draft.outgoingBPM) }
+    private var incomingBPM: Double { draft.matchTempo ? draft.incomingBPM : (secondAnalysis?.bpm ?? draft.incomingBPM) }
+    private var effectiveOverlap: Double {
+        guard let a = firstAnalysis, let b = secondAnalysis else { return draft.overlap }
+        return draft.overlapLength(outgoing: draft.outgoingEnd(in: a.duration),
+                                   incoming: (b.duration - draft.incomingStart(in: b.duration)) / Double(draft.tempoRate))
+    }
+    private var flank: Double { max(3, effectiveOverlap * 0.45) }
+
+    private func preview() {
+        let wasPlaying = isPreviewing
+        if let previewID { audio.endPreview(previewID) }
+        previewID = nil
+        if wasPlaying { return }
+        let outgoing = PlaylistMix.Entry(songKey: first.libraryKey)
+        let incoming = PlaylistMix.Entry(songKey: second.libraryKey)
+        let copy = PlaylistMix(name: "Transition Preview", entries: [outgoing, incoming],
+                               transitions: [.init(outgoing: outgoing.id, incoming: incoming.id): draft])
+        previewID = copy.id
+        audio.playMix(copy, preview: true)
+    }
+
+    private var presets: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 7) {
+                ForEach(MixPreset.allCases) { preset in
+                    Button(preset.rawValue) { preset.apply(to: &draft) }
+                        .buttonStyle(PlayerGlassButtonStyle(tint: preset == .auto && draft.automatic ? incomingColor.opacity(0.28) : nil))
+                }
+            }
+            .padding(.vertical, 3)
+        }
+        .scrollIndicators(.hidden)
+        .accessibilityLabel("Transition presets")
+    }
+
+    @ViewBuilder private var panelControls: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            switch panel {
+            case .trim:
+                slider("Overlap", value: $draft.duration, range: 0.25...32, step: 0.25, suffix: "s")
+                    .disabled(draft.curve == .cut && !draft.automatic)
+                slider("Trim outgoing tail", value: Binding(get: { draft.tail }, set: { setCue($0, incoming: false) }),
+                       range: 0...120, step: 0.1, suffix: "s")
+                slider("Incoming cue", value: Binding(get: { draft.cue }, set: { setCue($0, incoming: true) }),
+                       range: 0...120, step: 0.1, suffix: "s")
+                Toggle("Snap cues to beats", isOn: $snap)
+                    .disabled(firstAnalysis?.beatOffset == nil && secondAnalysis?.beatOffset == nil)
+            case .volume:
+                Picker("Curve", selection: Binding(get: { draft.curve }, set: { customize(); draft.curve = $0 })) {
+                    ForEach(MixCurve.allCases) { Text($0.rawValue).tag($0) }
+                }
+                slider("Outgoing gain", value: channel(\.gain, incoming: false), range: -12...9, step: 0.5, suffix: "dB")
+                slider("Incoming gain", value: channel(\.gain, incoming: true), range: -12...9, step: 0.5, suffix: "dB")
+            case .eq:
+                Text("Outgoing EQ").font(.subheadline.bold()).foregroundStyle(outgoingColor)
+                equalizer(incoming: false)
+                Divider()
+                Text("Incoming EQ").font(.subheadline.bold()).foregroundStyle(incomingColor)
+                equalizer(incoming: true)
+            case .effects:
+                Picker("Filter", selection: Binding(get: { draft.effect ?? .none }, set: { customize(); draft.effect = $0 })) {
+                    ForEach(MixEffect.allCases) { Text($0.rawValue).tag($0) }
+                }
+                slider("Intensity", value: Binding(get: { draft.effectStrength ?? 1 }, set: { draft.effectStrength = $0 }),
+                       range: 0...1, step: 0.05, suffix: "×")
+            case .tempo:
+                Toggle("Match Tempo", isOn: $draft.matchTempo)
+                Stepper("Outgoing · \(Int(draft.outgoingBPM)) BPM", value: $draft.outgoingBPM, in: 50...220)
+                Stepper("Incoming · \(Int(draft.incomingBPM)) BPM", value: $draft.incomingBPM, in: 50...220)
+                if let outgoing = firstAnalysis?.bpm, let incoming = secondAnalysis?.bpm {
+                    Button("Use Estimated Tempo") {
+                        draft.outgoingBPM = outgoing
+                        draft.incomingBPM = incoming
+                        draft.matchTempo = true
+                    }
+                    .buttonStyle(PlayerGlassButtonStyle())
+                }
+            }
         }
     }
 
-    private var outgoingMarker: Double? {
-        guard let duration = firstAnalysis?.duration, duration > 0 else { return nil }
-        let available = duration - min(settings.trimmedTail, max(duration - 0.25, 0))
-        return (available - min(settings.overlap, available * 0.7)) / duration
+    private func equalizer(incoming: Bool) -> some View {
+        ForEach([("Bass", \MixChannel.bass), ("Mid", \MixChannel.mid), ("Treble", \MixChannel.treble)], id: \.0) { name, key in
+            slider(name, value: channel(key, incoming: incoming), range: -12...9, step: 1, suffix: "dB")
+        }
     }
 
-    private var incomingMarker: Double? {
-        guard let duration = secondAnalysis?.duration, duration > 0 else { return nil }
-        return min(settings.cuePoint, max(duration - 0.25, 0)) / duration
+    private func channel(_ key: WritableKeyPath<MixChannel, Double>, incoming: Bool) -> Binding<Double> {
+        Binding {
+            ((incoming ? draft.incoming : draft.outgoing) ?? MixChannel())[keyPath: key]
+        } set: { value in
+            var shape = (incoming ? draft.incoming : draft.outgoing) ?? MixChannel()
+            shape[keyPath: key] = value
+            if incoming { draft.incoming = shape }
+            else { draft.outgoing = shape }
+        }
+    }
+
+    private func slider(_ label: String, value: Binding<Double>, range: ClosedRange<Double>,
+                        step: Double, suffix: String) -> some View {
+        VStack(spacing: 3) {
+            HStack {
+                Text(label)
+                Spacer()
+                Text(value.wrappedValue.formatted(.number.precision(.fractionLength(0...2))) + " " + suffix)
+                    .foregroundStyle(.secondary).monospacedDigit()
+            }
+            .font(.subheadline)
+            Slider(value: Binding(get: { min(max(value.wrappedValue, range.lowerBound), range.upperBound) },
+                                  set: { customize(); value.wrappedValue = $0 }), in: range, step: step)
+                .accessibilityLabel(label)
+        }
+    }
+
+    private func customize() { draft.automatic = false }
+
+    private func trackStrip(_ song: LocalSong, analysis: MixAnalysis?, role: String, color: Color) -> some View {
+        HStack(spacing: 11) {
+            SongArtwork(song: song, online: false) {
+                Image(systemName: "music.note").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(color.opacity(0.15))
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(role.uppercased()).font(.caption2.weight(.bold)).foregroundStyle(color)
+                Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            VStack(alignment: .trailing, spacing: 2) {
+                if let bpm = analysis?.bpm { Text("\(Int(bpm)) BPM") }
+                if let key = analysis?.key { Text(key).foregroundStyle(.secondary) }
+            }
+            .font(.caption.monospacedDigit())
+        }
+        .padding(9)
+        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
+    }
+
+    private var timeline: some View {
+        VStack(spacing: 2) {
+            waveform(analysis: firstAnalysis, incoming: false)
+            waveform(analysis: secondAnalysis, incoming: true)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func waveform(analysis: MixAnalysis?, incoming: Bool) -> some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let span = 2 * flank + effectiveOverlap
+            let marker = width * (incoming ? flank : flank + effectiveOverlap) / span
+            let color = incoming ? incomingColor : outgoingColor
+            Canvas { context, size in
+                let overlapStart = width * flank / span
+                let overlapEnd = width * (flank + effectiveOverlap) / span
+                context.fill(Path(CGRect(x: overlapStart, y: 0, width: overlapEnd - overlapStart, height: size.height)),
+                             with: .color(color.opacity(0.10)))
+                drawWaveform(context, size: size, analysis: analysis, incoming: incoming, color: color)
+                var envelope = Path()
+                if effectiveOverlap > 0 {
+                    for i in 0...36 {
+                        let p = Double(i) / 36
+                        let automation = draft.automation(at: p)
+                        let volume = min(1.13, Double(incoming ? automation.incomingGain : automation.outgoingGain))
+                        let point = CGPoint(x: overlapStart + (overlapEnd - overlapStart) * p,
+                                            y: size.height - volume * size.height * 0.73 - 5)
+                        if i == 0 { envelope.move(to: point) }
+                        else { envelope.addLine(to: point) }
+                    }
+                    context.stroke(envelope, with: .color(.white.opacity(0.87)), lineWidth: 1.6)
+                }
+            }
+            .background(Color(red: 0.11, green: 0.14, blue: 0.18))
+            .accessibilityHidden(true)
+            if analysis != nil {
+                ZStack {
+                    Rectangle().fill(color.opacity(0.88)).frame(width: 2)
+                    Image(systemName: incoming ? "arrow.right.to.line.compact" : "arrow.left.to.line.compact")
+                        .font(.caption2.weight(.bold)).padding(5)
+                        .background(color, in: RoundedRectangle(cornerRadius: 4))
+                        .foregroundStyle(.black.opacity(0.75))
+                }
+                .frame(width: 44, height: geometry.size.height)
+                .contentShape(Rectangle())
+                .position(x: min(max(marker, 12), width - 12), y: geometry.size.height / 2)
+                .gesture(DragGesture().onChanged { movement in
+                    if dragStart == nil { dragStart = incoming ? draft.cue : draft.tail }
+                    let delta = Double(movement.translation.width / max(width, 1)) * span
+                    setCue((dragStart ?? 0) + (incoming ? delta : -delta), incoming: incoming)
+                }.onEnded { _ in dragStart = nil })
+                .accessibilityLabel(incoming ? "Incoming cue" : "Outgoing trim")
+                .accessibilityAdjustableAction { increment in
+                    let delta: Double
+                    switch increment {
+                    case .increment: delta = 0.1
+                    case .decrement: delta = -0.1
+                    @unknown default: return
+                    }
+                    setCue((incoming ? draft.cue : draft.tail) + delta, incoming: incoming)
+                }
+            }
+        }
+        .frame(height: 107)
+    }
+
+    private func drawWaveform(_ context: GraphicsContext, size: CGSize, analysis: MixAnalysis?, incoming: Bool, color: Color) {
+        guard let analysis, !analysis.waveform.isEmpty, analysis.duration > 0 else { return }
+        let overlap = effectiveOverlap
+        let span = 2 * flank + overlap
+        let rate = incoming ? Double(draft.tempoRate) : 1
+        let anchor = incoming ? draft.incomingStart(in: analysis.duration)
+                              : draft.outgoingEnd(in: analysis.duration) - overlap
+        let beat = 60 / (incoming ? incomingBPM : outgoingBPM)
+        if let phase = analysis.beatOffset {
+            let startTime = anchor - flank * rate
+            let firstBeat = Int(floor((startTime - phase) / beat))
+            let count = min(Int(span * rate / beat) + 2, 160)
+            for i in firstBeat..<(firstBeat + count) {
+                let offset = ((phase + Double(i) * beat - anchor) / rate + flank) / span
+                if offset >= 0, offset <= 1 {
+                    let rect = CGRect(x: size.width * offset, y: 0, width: i.isMultiple(of: 4) ? 1.1 : 0.5, height: size.height)
+                    context.fill(Path(rect), with: .color(.white.opacity(i.isMultiple(of: 4) ? 0.20 : 0.09)))
+                }
+            }
+        }
+        let samples = 160
+        for i in 0..<samples {
+            let time = span * Double(i) / Double(samples) - flank
+            let position = anchor + time * rate
+            guard position >= 0, position < analysis.duration else { continue }
+            let index = min(Int(position / analysis.duration * Double(analysis.waveform.count)), analysis.waveform.count - 1)
+            let peak = Double(analysis.waveform[index])
+            let height = max(2, pow(peak, 0.66) * size.height * 0.8)
+            let rect = CGRect(x: size.width * Double(i) / Double(samples), y: (size.height - height) / 2,
+                              width: max(1, size.width / Double(samples) - 0.65), height: height)
+            let trimmed = incoming ? time < 0 : time > overlap
+            context.fill(Path(roundedRect: rect, cornerRadius: 0.7), with: .color(color.opacity(trimmed ? 0.25 : 0.88)))
+        }
+    }
+
+    private func setCue(_ value: Double, incoming: Bool) {
+        customize()
+        let analysis = incoming ? secondAnalysis : firstAnalysis
+        var result = min(max(value, 0), min(120, max((analysis?.duration ?? 120) - 0.25, 0)))
+        if snap, let analysis, let phase = analysis.beatOffset {
+            let beat = 60 / (incoming ? incomingBPM : outgoingBPM)
+            let time = incoming ? result : analysis.duration - result
+            let snapped = phase + ((time - phase) / beat).rounded() * beat
+            result = min(max(incoming ? snapped : analysis.duration - snapped, 0), min(120, max(analysis.duration - 0.25, 0)))
+        }
+        if incoming { draft.cue = result }
+        else { draft.tail = result }
     }
 
     private func analyze(_ url: URL) async -> MixAnalysis? {
+        guard url.isFileURL else { return nil }
         let analysis = Task.detached(priority: .userInitiated) { try? MixAnalysis.read(url) }
         return await withTaskCancellationHandler {
             await analysis.value
         } onCancel: {
             analysis.cancel()
-        }
-    }
-
-    private func secondsSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        VStack(alignment: .leading) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text(value.wrappedValue.formatted(.number.precision(.fractionLength(1))) + " s")
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            Slider(value: value, in: range, step: 0.5)
-                .accessibilityLabel(title)
-        }
-    }
-
-    private func waveform(_ song: LocalSong, analysis: MixAnalysis?, cue: Double?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(song.title).font(.subheadline.weight(.semibold))
-            if let analysis, !analysis.waveform.isEmpty {
-                Canvas { context, size in
-                    let count = CGFloat(analysis.waveform.count)
-                    let spacing = size.width / count
-                    for (index, peak) in analysis.waveform.enumerated() {
-                        let bar = CGFloat(peak) * size.height * 0.85 + 2
-                        let rect = CGRect(x: CGFloat(index) * spacing, y: (size.height - bar) / 2,
-                                          width: max(spacing - 1, 0.5), height: bar)
-                        context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(.secondary))
-                    }
-                    if let cue {
-                        let x = min(max(CGFloat(cue) * size.width, 1), size.width - 1)
-                        context.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: size.height)),
-                                     with: .color(.accentColor))
-                    }
-                }
-                .frame(height: 40)
-                .accessibilityHidden(true)
-                let estimates = [
-                    analysis.bpm.map { "\(Int($0)) BPM" },
-                    analysis.key
-                ].compactMap { $0 }
-                if !estimates.isEmpty {
-                    Text("Estimated " + estimates.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Text("Waveform unavailable").font(.caption).foregroundStyle(.secondary)
-            }
         }
     }
 }

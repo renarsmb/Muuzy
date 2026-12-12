@@ -43,6 +43,13 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
+      - name: Verify the offline mixer on synthetic audio
+        run: |
+          xcrun swiftc -swift-version 5 \
+            MuuzyApp/PlaylistMix.swift MuuzyApp/MixDeck.swift MuuzyApp/MixRender.swift \
+            Tests/MixRenderSmoke.swift -o "$RUNNER_TEMP/MixRenderSmoke"
+          "$RUNNER_TEMP/MixRenderSmoke"
+
       - name: Build Muuzy
         run: |
           xcodebuild build \
