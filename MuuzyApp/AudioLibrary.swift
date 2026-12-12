@@ -964,10 +964,16 @@ final class AudioLibrary: ObservableObject {
 
     func pausePlayback() {
         if let player, player.isPlaying { time = player.currentTime }
+        if let stream = streamingPlayer, stream.timeControlStatus == .playing {
+            let position = stream.currentTime().seconds
+            if position.isFinite { time = position }
+        }
         wantsPlayback = false
         streamingPlayer?.pause()
         player?.pause()
         fade?.incoming.pause()
+        // Paused decks leave the engine rendering until its output is paused too.
+        if engine.isRunning { engine.pause() }
         buffering = false
         isPlaying = false
         mixTicker = nil
@@ -981,7 +987,6 @@ final class AudioLibrary: ObservableObject {
         seek(to: 0)
         publishesNowPlaying = false
         systemPlayer.clear()
-        engine.pause()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
