@@ -26,11 +26,25 @@ struct SongLyrics: Codable {
         let text: String
         var end: TimeInterval?
         var beats: [TimeInterval]?
+        var wordStarts: [TimeInterval?]?
+
+        var wordTimings: [TimeInterval?] {
+            let stored = wordStarts ?? (beats ?? []).map(Optional.some)
+            return SongLyrics.words(in: text).indices.map { index in
+                guard stored.indices.contains(index), let time = stored[index],
+                      time.isFinite, time >= start, time < (end ?? .infinity) else { return nil }
+                return time
+            }
+        }
     }
 
     let lines: [Line]
     let plainText: String?
     var provider: Provider? = nil
+
+    static func words(in text: String) -> [String] {
+        text.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
 
     func activeLine(at time: TimeInterval) -> Line? {
         var lower = lines.startIndex
@@ -54,7 +68,7 @@ struct SongLyrics: Codable {
         let offsetTag = #/\[offset:([+-]?\d+)\]/#
         let offset = lrc.firstMatch(of: offsetTag).flatMap { Double($0.1) } ?? 0
 
-        var cues: [TimeInterval: [String]] = [:]
+        var cues: [TimeInterval: [(text: String, words: [TimeInterval?])]] = [:]
         for row in lrc.split(whereSeparator: \.isNewline) {
             var rest = row[...].drop(while: { $0 == "\u{FEFF}" || $0.isWhitespace })
             var times: [TimeInterval] = []
@@ -65,16 +79,52 @@ struct SongLyrics: Codable {
                 if time.isFinite { times.append(time) }
                 rest = rest[tag.range.upperBound...]
             }
-            let text = rest.trimmingCharacters(in: .whitespaces)
-            for time in times where cues[time]?.contains(text) != true {
-                cues[time, default: []].append(text)
+            guard let firstTime = times.first else { continue }
+            let content = parseWords(in: rest, offset: offset / 1000)
+            for time in times where cues[time]?.contains(where: { $0.text == content.text }) != true {
+                let shift = time - firstTime
+                let timings = content.words.map { $0.map { max(time, $0 + shift) } }
+                cues[time, default: []].append((content.text, timings))
             }
         }
 
         return cues.keys.sorted().enumerated().map { index, time in
-            let text = cues[time, default: []].filter { !$0.isEmpty }.joined(separator: "\n")
-            return Line(id: index, start: time, text: text)
+            let parts = cues[time, default: []].filter { !$0.text.isEmpty }
+            let timings = parts.flatMap(\.words)
+            return Line(id: index, start: time, text: parts.map(\.text).joined(separator: "\n"),
+                        wordStarts: timings.contains(where: { $0 != nil }) ? timings : nil)
         }
+    }
+
+    private static func parseWords(in source: Substring, offset: TimeInterval) -> (text: String, words: [TimeInterval?]) {
+        let timestamp = #/<(\d+)[:.]([0-5]\d)(?:[.:](\d{1,3}))?>/#
+        var text = ""
+        var timings: [TimeInterval?] = []
+        var cursor = source.startIndex
+        var time: TimeInterval?
+        func append(_ fragment: Substring) {
+            text.append(contentsOf: fragment)
+            let count = words(in: String(fragment)).count
+            if count > 0 {
+                timings.append(time)
+                timings.append(contentsOf: repeatElement(nil, count: count - 1))
+            }
+        }
+        for marker in source.matches(of: timestamp) {
+            append(source[cursor..<marker.range.lowerBound])
+            cursor = marker.range.upperBound
+            if let minutes = Double(marker.1), let seconds = Double(marker.2) {
+                let fraction = marker.3.flatMap { Double("0.\($0)") } ?? 0
+                let value = minutes * 60 + seconds + fraction - offset
+                time = value.isFinite ? value : nil
+            }
+        }
+        append(source[cursor...])
+        text = text.trimmingCharacters(in: .whitespaces)
+        if words(in: text).count != timings.count {
+            timings = Array(repeating: nil, count: words(in: text).count)
+        }
+        return (text, timings)
     }
 }
 

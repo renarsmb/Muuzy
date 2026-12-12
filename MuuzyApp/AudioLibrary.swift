@@ -1094,6 +1094,16 @@ final class AudioLibrary: ObservableObject {
         }
     }
 
+    var lyricPlaybackTime: TimeInterval {
+        guard isPlaying, !buffering else { return time }
+        if let stream = streamingPlayer, stream.timeControlStatus == .playing {
+            let position = stream.currentTime().seconds
+            return position.isFinite ? position : time
+        }
+        if let player, player.isPlaying { return player.currentTime }
+        return time
+    }
+
     private func restoreStreamPosition(_ position: TimeInterval, duration: TimeInterval, stream: AVPlayer) {
         guard !applyingStreamPosition else { return }
         applyingStreamPosition = true

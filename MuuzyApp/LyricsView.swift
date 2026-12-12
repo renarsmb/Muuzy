@@ -146,14 +146,22 @@ struct LyricsView: View {
 
     private func syncedSheet(_ lyrics: SongLyrics) -> some View {
         let lines = lyrics.lines.filter { !$0.text.isEmpty }
-        let active = lyrics.activeLine(at: audio.time)?.id
+        let wordTimed = lines.contains { $0.wordTimings.contains { $0 != nil } }
+        return TimelineView(.animation(minimumInterval: 1.0 / 30,
+                                       paused: !wordTimed || !audio.isPlaying || audio.buffering)) { _ in
+            let time = wordTimed ? audio.lyricPlaybackTime : audio.time
+            scrollingLyrics(lines, active: lyrics.activeLine(at: time)?.id, time: time)
+        }
+    }
+
+    private func scrollingLyrics(_ lines: [SongLyrics.Line], active: Int?, time: TimeInterval) -> some View {
         let activeIndex = lines.firstIndex { $0.id == active }
         return GeometryReader { geometry in
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                            lyricButton(line, isActive: line.id == active,
+                            lyricButton(line, isActive: line.id == active, time: time,
                                         distance: activeIndex.map { abs($0 - index) } ?? 0)
                                 .id(line.id)
                         }
@@ -200,14 +208,20 @@ struct LyricsView: View {
         }
     }
 
-    private func lyricButton(_ line: SongLyrics.Line, isActive: Bool, distance: Int) -> some View {
+    private func lyricButton(_ line: SongLyrics.Line, isActive: Bool, time: TimeInterval, distance: Int) -> some View {
         let isFocused = isActive || !following
         let emphasis = isActive ? 1.0 : (following && distance > 1 ? 0.42 : 0.68)
         return Button {
             following = true
             audio.seek(to: line.start)
         } label: {
-            beatText(line, isActive: isActive)
+            Group {
+                if isActive {
+                    KaraokeLyricText(text: line.text, wordStarts: line.wordTimings, time: time, tint: tint)
+                } else {
+                    Text(verbatim: line.text)
+                }
+            }
                 .font(.system(size: lyricSize, weight: .bold, design: .rounded))
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.leading)
@@ -225,25 +239,75 @@ struct LyricsView: View {
         .accessibilityHint("Seeks to this lyric")
     }
 
-    private func beatText(_ line: SongLyrics.Line, isActive: Bool) -> Text {
-        let beats = line.beats ?? []
-        guard isActive, !beats.isEmpty else { return Text(verbatim: line.text) }
-        let words = line.text.split(whereSeparator: \.isWhitespace)
-        var text = AttributedString()
-        for (index, word) in words.enumerated() {
-            var part = AttributedString((index == 0 ? "" : " ") + String(word))
-            if beats.indices.contains(index) {
-                let progress = min(1, max(0, (audio.time - beats[index]) / 0.22))
-                part.foregroundColor = Color.primary.opacity(0.45 + 0.55 * progress)
-            }
-            text += part
-        }
-        return Text(text)
-    }
-
     private func scroll(to id: Int?, in reader: ScrollViewProxy, animated: Bool = true) {
         withAnimation(reduceMotion || !animated ? nil : .smooth(duration: 0.56, extraBounce: 0)) {
             if let id { reader.scrollTo(id, anchor: .center) }
+        }
+    }
+}
+
+struct KaraokeLyricText: View {
+    let text: String
+    let wordStarts: [TimeInterval?]
+    let time: TimeInterval
+    let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if wordStarts.contains(where: { $0 != nil }) {
+            markedText.textRenderer(KaraokeWordRenderer(starts: wordStarts, time: time, tint: tint,
+                                                       reduceMotion: reduceMotion))
+        } else {
+            Text(verbatim: text)
+        }
+    }
+
+    private var markedText: Text {
+        var result = Text(verbatim: "")
+        var cursor = text.startIndex
+        for (index, word) in text.matches(of: #/\S+/#).enumerated() {
+            result = result + Text(verbatim: String(text[cursor..<word.range.lowerBound]))
+            result = result + Text(verbatim: String(word.output)).customAttribute(KaraokeWord(index: index))
+            cursor = word.range.upperBound
+        }
+        return result + Text(verbatim: String(text[cursor...]))
+    }
+}
+
+private struct KaraokeWord: TextAttribute {
+    let index: Int
+}
+
+private struct KaraokeWordRenderer: TextRenderer {
+    let starts: [TimeInterval?]
+    let time: TimeInterval
+    let tint: Color
+    let reduceMotion: Bool
+
+    var displayPadding: EdgeInsets { EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8) }
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        let active = starts.lastIndex { $0.map { $0 <= time } ?? false }
+        for line in layout {
+            for run in line {
+                guard let word = run[KaraokeWord.self], starts.indices.contains(word.index) else {
+                    context.draw(run)
+                    continue
+                }
+                var ink = context
+                if let start = starts[word.index] {
+                    if word.index == active {
+                        let emphasis = reduceMotion ? 1 : min(1, max(0, (time - start) / 0.11))
+                        ink.opacity = 0.62 + 0.38 * emphasis
+                        ink.addFilter(.shadow(color: tint.opacity(0.38 + 0.42 * emphasis), radius: 5))
+                    } else if time < start {
+                        ink.opacity = 0.46
+                    }
+                } else {
+                    ink.opacity = 0.70
+                }
+                ink.draw(run)
+            }
         }
     }
 }

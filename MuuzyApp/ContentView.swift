@@ -468,7 +468,7 @@ struct ContentView: View {
                     VStack(spacing: 5) {
                         Button("Edit Lyrics", systemImage: "square.and.pencil") { editingLyrics = song }
                             .buttonStyle(PlayerGlassButtonStyle())
-                        LyricsView(audio: audio, lyrics: playerLyrics, song: song, tint: activeGlassTint)
+                        LyricsView(audio: audio, lyrics: playerLyrics, song: song, tint: accent)
                             .id(song.id)
                             .frame(maxWidth: 560, maxHeight: .infinity)
                             .padding(.horizontal, 22)

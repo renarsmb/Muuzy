@@ -143,15 +143,36 @@ struct LyricsTimingEditor: View {
         var text = ""
         var start = ""
         var end = ""
-        var beats: [Double] = []
+        var wordTimes: [String] = []
 
-        init(text: String = "") { self.text = text }
+        init(text: String = "") {
+            self.text = text
+            wordTimes = Array(repeating: "", count: words.count)
+        }
 
         init(_ line: SongLyrics.Line) {
             text = line.text
             start = LyricTimestamp.label(line.start)
             end = line.end.map(LyricTimestamp.label) ?? ""
-            beats = line.beats ?? []
+            wordTimes = line.wordTimings.map { $0.map(LyricTimestamp.label) ?? "" }
+        }
+
+        var words: [String] { SongLyrics.words(in: text) }
+
+        mutating func realignWords(from previousText: String) {
+            let oldWords = SongLyrics.words(in: previousText)
+            let newWords = words
+            guard oldWords != newWords else { return }
+            if oldWords.count != wordTimes.count {
+                wordTimes = Array(repeating: "", count: newWords.count)
+                return
+            }
+            for change in newWords.difference(from: oldWords) {
+                switch change {
+                case .remove(let offset, _, _): wordTimes.remove(at: offset)
+                case .insert(let offset, _, _): wordTimes.insert("", at: offset)
+                }
+            }
         }
     }
 
@@ -162,6 +183,9 @@ struct LyricsTimingEditor: View {
     @State private var loaded = false
     @State private var changed = false
     @State private var importing = false
+    @State private var wordEditorLine: Row.ID?
+    @State private var enteringText = false
+    @State private var pastedText = ""
     @State private var message: String?
     @FocusState private var editingText: Bool
 
@@ -183,7 +207,11 @@ struct LyricsTimingEditor: View {
                         Text(LyricTimestamp.label(isCurrentSong ? audio.time : 0))
                             .font(.body.monospacedDigit())
                     }
-                    Button("Import LRC", systemImage: "doc.badge.plus") { importing = true }
+                    Button("Import Lyrics File", systemImage: "doc.badge.plus") { importing = true }
+                    Button("Paste or Type Lyrics", systemImage: "text.alignleft") {
+                        pastedText = rows.map(\.text).joined(separator: "\n")
+                        enteringText = true
+                    }
                     if !loaded { ProgressView("Loading lyrics") }
                 }
 
@@ -203,13 +231,18 @@ struct LyricsTimingEditor: View {
                             timestampField("Start", text: $row.start)
                             timestampField("End", text: $row.end)
                         }
-                        if !row.beats.isEmpty {
-                            Button("Clear \(row.beats.count) beat marks", role: .destructive) { row.beats = [] }
-                                .buttonStyle(.borderless)
-                                .font(.caption)
+                        Button("Word Timing", systemImage: "waveform") {
+                            editingText = false
+                            current = row.id
+                            wordEditorLine = row.id
                         }
+                        .buttonStyle(.borderless)
+                        .disabled(row.words.isEmpty)
                     }
-                    .onChange(of: row.text) { _, _ in changed = true }
+                    .onChange(of: row.text) { previous, _ in
+                        row.realignWords(from: previous)
+                        changed = true
+                    }
                     .onChange(of: row.start) { _, _ in changed = true }
                     .onChange(of: row.end) { _, _ in changed = true }
                     .listRowBackground(current == row.id ? Color.accentColor.opacity(0.13) : Color.clear)
@@ -277,13 +310,49 @@ struct LyricsTimingEditor: View {
                     throw CocoaError(.fileReadInapplicableStringEncoding)
                 }
                 let lines = SongLyrics.parse(text)
-                guard lines.contains(where: { !$0.text.isEmpty }) else {
-                    message = "This LRC file has no timed lyrics."
-                    return
+                if lines.contains(where: { !$0.text.isEmpty }) {
+                    apply(SongLyrics(lines: lines, plainText: nil))
+                    changed = true
+                } else {
+                    applyPlainText(text)
                 }
-                apply(SongLyrics(lines: lines, plainText: nil))
-                changed = true
             } catch { message = error.localizedDescription }
+        }
+        .sheet(isPresented: Binding(
+            get: { wordEditorLine != nil },
+            set: { if !$0 { wordEditorLine = nil } }
+        )) {
+            if let id = wordEditorLine, let original = rows.first(where: { $0.id == id }) {
+                LyricWordTimingView(audio: audio, song: song, row: Binding(
+                    get: { rows.first(where: { $0.id == id }) ?? original },
+                    set: { updated in
+                        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
+                        rows[index] = updated
+                        changed = true
+                    }
+                ))
+            }
+        }
+        .sheet(isPresented: $enteringText) {
+            NavigationStack {
+                TextEditor(text: $pastedText)
+                    .padding(12)
+                    .accessibilityLabel("Lyrics text")
+                    .navigationTitle("Lyrics Text")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { enteringText = false }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Apply") {
+                                applyPlainText(pastedText)
+                                enteringText = false
+                            }
+                            .disabled(pastedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+            }
         }
         .alert("Lyrics", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK") { message = nil }
@@ -302,15 +371,12 @@ struct LyricsTimingEditor: View {
         .buttonStyle(PlayerGlassButtonStyle())
         .disabled(!isCurrentSong || index == nil)
 
-        Button("Beat", systemImage: "waveform") {
-            guard let index else { return }
-            let time = timestamp()
-            if rows[index].start.isEmpty { rows[index].start = LyricTimestamp.label(time) }
-            rows[index].beats.append(time)
-            changed = true
+        Button("Words", systemImage: "waveform") {
+            editingText = false
+            wordEditorLine = current
         }
         .buttonStyle(PlayerGlassButtonStyle())
-        .disabled(!isCurrentSong || index == nil)
+        .disabled(index.map { rows[$0].words.isEmpty } != false)
 
         Button("End & Next", systemImage: "arrow.down") {
             guard let index else { return }
@@ -338,8 +404,7 @@ struct LyricsTimingEditor: View {
     }
 
     private func timestamp() -> Double {
-        audio.refresh()
-        return audio.time
+        audio.lyricPlaybackTime
     }
 
     private func apply(_ lyrics: SongLyrics) {
@@ -349,21 +414,46 @@ struct LyricsTimingEditor: View {
         current = rows.first?.id
     }
 
+    private func applyPlainText(_ text: String) {
+        let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+        guard !lines.isEmpty else { return }
+        let previousLines = rows.map(\.text)
+        for change in lines.difference(from: previousLines) {
+            switch change {
+            case .remove(let offset, _, _): rows.remove(at: offset)
+            case .insert(let offset, let line, _): rows.insert(Row(text: line), at: offset)
+            }
+        }
+        if !rows.contains(where: { $0.id == current }) { current = rows.first?.id }
+        changed = true
+    }
+
     private func save() {
         let content = rows.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !$0.start.isEmpty }
         let plain = content.map(\.text).joined(separator: "\n")
         var lines: [SongLyrics.Line] = []
         for (index, row) in content.enumerated() {
-            let start = LyricTimestamp.parse(row.start)
+            let words = row.wordTimes.map(LyricTimestamp.parse)
+            let marked = words.compactMap { $0 }
+            let start = row.start.isEmpty ? marked.min() : LyricTimestamp.parse(row.start)
             let end = LyricTimestamp.parse(row.end)
             if (!row.start.isEmpty && start == nil) || (!row.end.isEmpty && end == nil)
                 || (end != nil && start == nil) || (start ?? 0) > (end ?? .infinity) {
                 message = "Check the timestamps on line \(index + 1). Use a format like 01:22.01 or 01.22:01."
                 return
             }
+            let invalidWord = zip(row.wordTimes, words).contains { pair in
+                !pair.0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pair.1 == nil
+            }
+            let outOfOrder = zip(marked, marked.dropFirst()).contains { $0.0 > $0.1 }
+            let outsideLine = marked.contains { $0 < (start ?? .infinity) || $0 >= (end ?? .infinity) }
+            if invalidWord || outOfOrder || outsideLine {
+                message = "Check word timing on line \(index + 1). Word starts must be in order and within the line."
+                return
+            }
             if let start {
                 lines.append(.init(id: index, start: start, text: row.text, end: end,
-                                   beats: row.beats.filter { $0 >= start && $0 < (end ?? .infinity) }.sorted()))
+                                   wordStarts: marked.isEmpty ? nil : words))
             }
         }
         if !lines.isEmpty, lines.count != content.count {
@@ -376,5 +466,173 @@ struct LyricsTimingEditor: View {
             }, plainText: plain.isEmpty ? nil : plain), for: song)
             changed = false
         } catch { message = error.localizedDescription }
+    }
+}
+
+private struct LyricWordTimingView: View {
+    @ObservedObject var audio: AudioLibrary
+    let song: LocalSong
+    @Binding var row: LyricsTimingEditor.Row
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var timestampFocus: Int?
+    @State private var selectedWord: Int?
+    @State private var recordingFinished = false
+
+    private var isCurrentSong: Bool { audio.selected?.id == song.id }
+    private var playing: Bool { isCurrentSong && audio.isPlaying }
+    private var wordStarts: [TimeInterval?] { row.wordTimes.map(LyricTimestamp.parse) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { reader in
+                List {
+                    Section {
+                        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !playing || audio.buffering)) { _ in
+                            VStack(alignment: .leading, spacing: 12) {
+                                KaraokeLyricText(text: row.text, wordStarts: wordStarts,
+                                                 time: isCurrentSong ? audio.lyricPlaybackTime : -1,
+                                                 tint: .cyan)
+                                    .font(.title2.weight(.bold))
+                                Text(LyricTimestamp.label(isCurrentSong ? audio.lyricPlaybackTime : 0))
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        HStack(spacing: 10) {
+                            Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") {
+                                timestampFocus = nil
+                                if isCurrentSong { audio.togglePlayback() } else { audio.play(song) }
+                            }
+                            Button("Replay Line", systemImage: "gobackward") {
+                                if let start = lineStart {
+                                    timestampFocus = nil
+                                    audio.seek(to: start)
+                                    if !audio.isPlaying { audio.togglePlayback() }
+                                }
+                            }
+                            .disabled(!isCurrentSong || lineStart == nil || audio.duration <= 0)
+                        }
+                        .buttonStyle(PlayerGlassButtonStyle())
+                    }
+
+                    Section {
+                        ForEach(row.words.indices, id: \.self) { index in
+                            wordRow(index)
+                                .id(index)
+                        }
+                    } header: {
+                        Text("Word Starts")
+                    } footer: {
+                        Text("Play the song and tap Mark Word as each word begins. You can also enter or adjust a time.")
+                    }
+                }
+                .glassListBackground()
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: selectedWord) { _, selected in
+                    if let selected {
+                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
+                            reader.scrollTo(selected, anchor: .center)
+                        }
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 7) {
+                    if let index = selectedWord, row.words.indices.contains(index) {
+                        Text(row.words[index])
+                            .font(.headline)
+                            .lineLimit(1)
+                    }
+                    Button("Mark Word", systemImage: "waveform") { markWord() }
+                        .buttonStyle(PlayerGlassButtonStyle(tint: .cyan.opacity(0.23)))
+                        .disabled(!playing || audio.buffering || selectedWord == nil)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(9)
+                .playerGlass(cornerRadius: 22)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 5)
+            }
+            .navigationTitle("Word Timing")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+            .onAppear {
+                guard selectedWord == nil, !recordingFinished else { return }
+                selectedWord = row.wordTimes.firstIndex(of: "") ?? row.words.indices.first
+            }
+        }
+    }
+
+    private var lineStart: TimeInterval? {
+        LyricTimestamp.parse(row.start) ?? wordStarts.compactMap { $0 }.min()
+    }
+
+    private func wordRow(_ index: Int) -> some View {
+        let word = row.words[index]
+        let time = wordStarts[index]
+        return HStack(spacing: 10) {
+            Button {
+                selectedWord = index
+                recordingFinished = false
+                timestampFocus = nil
+            } label: {
+                Label(word, systemImage: selectedWord == index ? "circle.inset.filled" : "circle")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityAddTraits(selectedWord == index ? .isSelected : [])
+
+            TextField("00:00.00", text: Binding(
+                get: { row.wordTimes[index] },
+                set: { setTime($0, at: index) }
+            ))
+            .font(.subheadline.monospacedDigit())
+            .keyboardType(.numbersAndPunctuation)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 92)
+            .focused($timestampFocus, equals: index)
+            .accessibilityLabel("Start time for \(word)")
+
+            Menu {
+                Button("Seek to Word", systemImage: "play") {
+                    if let time { audio.seek(to: time) }
+                }
+                .disabled(time == nil || !isCurrentSong || audio.duration <= 0)
+                Button("50 ms Earlier", systemImage: "minus") {
+                    if let time { setTime(LyricTimestamp.label(time - 0.05), at: index) }
+                }
+                .disabled(time == nil)
+                Button("50 ms Later", systemImage: "plus") {
+                    if let time { setTime(LyricTimestamp.label(time + 0.05), at: index) }
+                }
+                .disabled(time == nil)
+                Button("Clear Start Time", systemImage: "xmark", role: .destructive) {
+                    row.wordTimes[index] = ""
+                }
+                .disabled(row.wordTimes[index].isEmpty)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.body)
+                    .frame(minWidth: 32, minHeight: 34)
+            }
+            .accessibilityLabel("Timing options for \(word)")
+        }
+        .listRowBackground(selectedWord == index ? Color.accentColor.opacity(0.14) : Color.clear)
+    }
+
+    private func markWord() {
+        guard let index = selectedWord, row.wordTimes.indices.contains(index),
+              playing, !audio.buffering else { return }
+        timestampFocus = nil
+        setTime(LyricTimestamp.label(audio.lyricPlaybackTime), at: index)
+        let next = index + 1
+        selectedWord = row.wordTimes.indices.contains(next) ? next : nil
+        recordingFinished = selectedWord == nil
+    }
+
+    private func setTime(_ raw: String, at index: Int) {
+        row.wordTimes[index] = raw
     }
 }
