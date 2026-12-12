@@ -3,7 +3,7 @@ import CryptoKit
 import SwiftUI
 import UIKit
 
-private struct ArtworkLookup: Hashable {
+struct ArtworkLookup: Hashable {
     let url: URL
     let title: String
     let artist: String

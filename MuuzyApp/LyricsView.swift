@@ -249,24 +249,26 @@ struct PlayerLyricPreview: View {
         if lyrics.lines.isEmpty {
             Text(verbatim: lyrics.plainText ?? "")
                 .font(.headline.weight(.bold))
-                .multilineTextAlignment(.leading)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
                 .lineLimit(3)
         } else {
             let active = lyrics.activeLine(at: time)?.id
             let lines = lyrics.lines.filter { !$0.text.isEmpty }
             let start = lines.firstIndex { $0.id == active }
                 ?? lines.firstIndex { $0.start > time } ?? lines.startIndex
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(lines.dropFirst(start).prefix(3)) { line in
+            VStack(spacing: 4) {
+                ForEach(lines.dropFirst(start).prefix(2)) { line in
                     let highlighted = line.id == active
                     Text(verbatim: line.text)
                         .font(highlighted ? .title3.weight(.heavy) : .headline.weight(.medium))
                         .foregroundStyle(highlighted ? Color.primary : Color.secondary)
-                        .multilineTextAlignment(.leading)
+                        .multilineTextAlignment(.center)
                         .lineLimit(highlighted ? 2 : 1)
                         .transition(.opacity)
                 }
             }
+            .frame(maxWidth: .infinity)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: active ?? -start - 1)
         }
     }

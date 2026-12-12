@@ -1,6 +1,7 @@
 import AVKit
 import Foundation
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 private enum PlayerControl: String, CaseIterable, Identifiable {
@@ -91,7 +92,6 @@ struct ContentView: View {
     @StateObject private var playerLyrics = PlayerLyrics()
     @StateObject private var downloadBrowser = MusicDownloadBrowser()
     @StateObject private var mixStore = PlaylistMixStore()
-    @StateObject private var themeStore = PlayerThemeStore()
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("muuzy.spotdl.address") private var managerAddress = ""
     @State private var managerStatus: ManagerConnectionStatus = .checking
@@ -99,7 +99,7 @@ struct ContentView: View {
     @AppStorage("muuzy.year") private var storedYear = 0
     @AppStorage("muuzy.theme") private var themeOverride = 0
     @AppStorage("muuzy.accent") private var accentName = "Era"
-    @AppStorage("muuzy.controls") private var controlOrder = "previous,playback,next"
+    @AppStorage("muuzy.playerStage") private var playerStage: PlayerStage = .cover
     @State private var page: Page = .home
     @State private var showingTimeMachine = false
     @State private var showingPlayer = false
@@ -109,10 +109,10 @@ struct ContentView: View {
     @State private var showingSpotDL = false
     @State private var editingLyrics: LocalSong?
     @State private var showingDownloadBrowser = false
-    @State private var editingFromPlayer = false
+    @State private var stageArtwork: UIImage?
     @State private var searchQuery = ""
     @State private var libraryFilter: LibraryFilter = .all
-    @State private var customization = false
+    @State private var showingStagePicker = false
     @State private var showingEraSettings = false
     @State private var importing = false
     @State private var showingMixes = false
@@ -141,12 +141,6 @@ struct ContentView: View {
         accent.opacity(isDark ? 0.35 : 0.28)
     }
     private var year: Int? { era.years.contains(storedYear) ? storedYear : nil }
-    private var controls: [PlayerControl] {
-        let saved = controlOrder.split(separator: ",").compactMap { PlayerControl(rawValue: String($0)) }
-        return Set(saved).count == PlayerControl.allCases.count && saved.count == PlayerControl.allCases.count
-            ? saved : PlayerControl.allCases
-    }
-
     @MainActor private func watchManager(_ server: SpotDLConnection) async {
         managerStatus = .checking
         while !Task.isCancelled {
@@ -196,10 +190,11 @@ struct ContentView: View {
                 .modifier(DownloadToast(audio: audio))
         }
         .onChange(of: audio.selected?.id) { _, _ in seeking = false }
-        .fullScreenCover(isPresented: $customization) { themeEditor }
-        .sheet(isPresented: $showingPlayer, onDismiss: {
+        .sheet(isPresented: $showingStagePicker) { PlayerStagePicker(selection: $playerStage) }
+        .fullScreenCover(isPresented: $showingPlayer, onDismiss: {
             seeking = false
             showingLyrics = false
+            stageArtwork = nil
         }) { playerOverlay }
         .sheet(isPresented: $showingSongManagement) { ManageSongsView(audio: audio) }
         .sheet(isPresented: $showingSpotDL) { SpotDLView(audio: audio, managerStatus: $managerStatus) }
@@ -237,15 +232,15 @@ struct ContentView: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
-                customization = true
+                showingStagePicker = true
             } label: {
-                Image(systemName: "slider.horizontal.3")
+                Image(systemName: "square.stack")
                     .font(.system(size: 18, weight: .semibold))
                     .frame(width: 46, height: 46)
                     .playerGlass(cornerRadius: 23, interactive: true, tint: lavender.opacity(0.20))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Customize Player")
+            .accessibilityLabel("Player Stage")
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 8)
@@ -422,22 +417,14 @@ struct ContentView: View {
         .buttonStyle(.plain)
     }
 
-    private var themeEditor: some View {
-        ThemeEditor(store: themeStore, audio: audio, artwork: AnyView(playerArtwork),
-                    controls: controls.map { control in
-                        switch control {
-                        case .previous: .previous
-                        case .playback: .playPause
-                        case .next: .next
-                        }
-                    })
-    }
-
     private var playerOverlay: some View {
         let lookup = PlayerLyrics.Lookup(songID: audio.selected?.id, hasDuration: audio.duration > 0,
                                          allowNetwork: !audio.offlineMode, attempt: playerLyrics.attempt,
                                          revision: audio.lyricsRevision)
-        return VStack(spacing: 8) {
+        let song = audio.selected
+        let online = !audio.offlineMode
+        let artworkLookup = song.map { ArtworkLookup($0, online: online) }
+        return VStack(spacing: 5) {
             HStack {
                 Button {
                     showingPlayer = false
@@ -450,24 +437,31 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close Now Playing")
                 Spacer()
-                Text("Now Playing")
-                    .font(.system(.headline, design: .rounded, weight: .black))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button {
-                    editingFromPlayer = true
+                Menu {
+                    Picker("Player Stage", selection: $playerStage) {
+                        ForEach(PlayerStage.allCases) { stage in
+                            Text("\(stage.title) · \(stage.name)").tag(stage)
+                        }
+                    }
                 } label: {
-                    Image(systemName: "slider.horizontal.3")
+                    Image(systemName: "square.stack")
                         .font(.subheadline.weight(.bold))
                         .frame(width: 44, height: 44)
                         .playerGlass(cornerRadius: 22, interactive: true)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Customize Player")
+                .accessibilityLabel("Player Stage")
+                .accessibilityValue(playerStage.title)
             }
             .pairedGlass()
             .padding(.horizontal, 22)
-            .padding(.top, 16)
+            .padding(.top, 5)
+            .contentShape(Rectangle())
+            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+                if value.translation.height > 55, abs(value.translation.width) < value.translation.height {
+                    showingPlayer = false
+                }
+            })
 
             if showingLyrics, let song = audio.selected {
                 Button("Edit Lyrics", systemImage: "square.and.pencil") { editingLyrics = song }
@@ -484,17 +478,15 @@ struct ContentView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        if let custom = themeStore.activeTheme {
-                            ThemeCanvas(theme: custom, audio: audio, artwork: AnyView(playerArtwork))
-                        } else {
-                            playerPage
-                        }
+                        playerPage
                     }
                     .frame(maxWidth: 560)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 16)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 5)
+                    .padding(.bottom, 14)
                     .frame(maxWidth: .infinity)
                 }
+                .scrollIndicators(.hidden)
             }
 
             HStack(spacing: 12) {
@@ -528,11 +520,8 @@ struct ContentView: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 8)
         }
-        .background { pageBackground.ignoresSafeArea() }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .presentationContentInteraction(.resizes)
-        .fullScreenCover(isPresented: $editingFromPlayer) { themeEditor }
+        .background { PlayerStageBackdrop(stage: playerStage, artwork: stageArtwork) }
+        .preferredColorScheme(.dark)
         .sheet(isPresented: $showingQueue) {
             PlaybackQueueView(audio: audio, tint: lavender)
         }
@@ -546,6 +535,12 @@ struct ContentView: View {
         }
         .task(id: lookup) {
             await playerLyrics.load(lookup, song: audio.selected, duration: audio.duration)
+        }
+        .task(id: artworkLookup) {
+            stageArtwork = nil
+            guard let song, let data = await AlbumArtwork.shared.data(for: song, online: online),
+                  !Task.isCancelled else { return }
+            stageArtwork = PlayerStageBackdrop.thumbnail(from: data)
         }
     }
 
@@ -593,16 +588,49 @@ struct ContentView: View {
             }
             if let song = audio.selected {
                 PlayerLyricPreview(phase: playerLyrics.phase(for: song), time: audio.time,
-                                   tint: lavender.opacity(0.13)) {
+                                   tint: .white.opacity(0.06)) {
                     showingLyrics = true
                 }
+            }
+            if let next = audio.upNext.first?.song {
+                upNextPreview(next)
             }
         }
     }
 
+    private func upNextPreview(_ song: LocalSong) -> some View {
+        Button {
+            showingQueue = true
+        } label: {
+            HStack(spacing: 10) {
+                SongArtwork(song: song, online: false) {
+                    Image(systemName: "music.note")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.white.opacity(0.12))
+                }
+                .frame(width: 43, height: 43)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Up Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(11)
+            .contentShape(Rectangle())
+            .playerGlass(cornerRadius: 20, interactive: true, tint: .white.opacity(0.06))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the playback queue")
+    }
+
     private var transportControls: some View {
         HStack(spacing: 20) {
-            ForEach(controls) { control in
+            ForEach(PlayerControl.allCases) { control in
                 Button {
                     switch control {
                     case .previous: audio.step(by: -1)
@@ -615,7 +643,7 @@ struct ContentView: View {
                         .frame(width: control == .playback ? 68 : 51,
                                height: control == .playback ? 68 : 51)
                         .playerGlass(cornerRadius: 34, interactive: true,
-                                     tint: control == .playback ? activeGlassTint : nil)
+                                     tint: control == .playback ? .white.opacity(0.22) : .white.opacity(0.08))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(control.label(playing: audio.isPlaying))
@@ -628,28 +656,37 @@ struct ContentView: View {
 
     @ViewBuilder
     private var playerCover: some View {
-        if let song = audio.selected {
+        if audio.selected != nil {
             Color.clear
-                .aspectRatio(1, contentMode: .fit)
+                .aspectRatio(playerStage == .immersive ? 1.07 : 1, contentMode: .fit)
                 .overlay {
-                    SongArtwork(song: song, online: !audio.offlineMode) {
-                        if let track = song.catalogTrack, !audio.offlineMode {
-                            CatalogArtwork(url: track.artworkURL)
-                        } else {
-                            deviceFace
+                    if let stageArtwork {
+                        if playerStage != .immersive {
+                            GeometryReader { geometry in
+                                Image(uiImage: stageArtwork)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: geometry.size.width, height: geometry.size.height)
+                                    .clipped()
+                            }
+                            .accessibilityHidden(true)
                         }
+                    } else {
+                        deviceFace
                     }
                 }
                 .overlay(alignment: .bottom) {
                     coverTitle
-                        .padding(.top, 50)
-                        .background(alignment: .bottom) {
-                            LinearGradient(colors: [.clear, .black.opacity(0.86)],
-                                           startPoint: .top, endPoint: .bottom)
+                        .padding(.top, 38)
+                        .background {
+                            if playerStage != .immersive {
+                                LinearGradient(colors: [.clear, .black.opacity(0.82)],
+                                               startPoint: .top, endPoint: .bottom)
+                            }
                         }
                         .environment(\.colorScheme, .dark)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 23))
+                .clipShape(RoundedRectangle(cornerRadius: playerStage == .immersive ? 0 : 20))
         } else {
             VStack(spacing: 0) {
                 deviceFace
@@ -675,7 +712,7 @@ struct ContentView: View {
         HStack(alignment: .bottom, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(audio.selected?.title ?? "Choose a song")
-                    .font(.system(.largeTitle, design: .rounded, weight: .heavy))
+                    .font(.largeTitle.weight(.bold))
                     .lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
                 Text(audio.selected?.artist ?? "Import audio from your library.")
@@ -695,20 +732,6 @@ struct ContentView: View {
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
-    }
-
-    private var playerArtwork: some View {
-        Group {
-            if let song = audio.selected {
-                SongArtwork(song: song, online: !audio.offlineMode) { deviceFace }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 228)
-                    .clipShape(RoundedRectangle(cornerRadius: 27))
-            } else {
-                deviceFace
-            }
-        }
-        .overlay(alignment: .topTrailing) { coverBufferingIndicator }
     }
 
     private var deviceFace: some View {
@@ -992,10 +1015,10 @@ struct ContentView: View {
             .padding(15)
             .playerGlass(cornerRadius: 22)
             Button {
-                customization = true
+                showingStagePicker = true
             } label: {
                 HStack {
-                    Label("Customize Player", systemImage: "slider.horizontal.3")
+                    Label("Player Stage", systemImage: "square.stack")
                     Spacer()
                     Image(systemName: "chevron.right")
                         .foregroundStyle(.secondary)
@@ -1108,23 +1131,11 @@ struct ContentView: View {
                         }
                     }
                 }
-                Section("Drag to reorder player controls") {
-                    ForEach(controls) { control in
-                        Label(control.label(playing: false), systemImage: control.symbol(playing: false))
-                    }
-                    .onMove { from, to in
-                        var updated = controls
-                        updated.move(fromOffsets: from, toOffset: to)
-                        controlOrder = updated.map(\.rawValue).joined(separator: ",")
-                    }
-                }
-                Button("Reset customization") {
+                Button("Reset appearance") {
                     themeOverride = 0
                     accentName = "Era"
-                    controlOrder = PlayerControl.allCases.map(\.rawValue).joined(separator: ",")
                 }
             }
-            .environment(\.editMode, .constant(.active))
             .glassListBackground()
             .navigationTitle("Era Appearance")
             .navigationBarTitleDisplayMode(.inline)

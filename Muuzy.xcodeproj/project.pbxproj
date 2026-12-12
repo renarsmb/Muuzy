@@ -16,9 +16,7 @@
         A00000000000000000000009 /* PlaylistMixView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000A; };
         A0000000000000000000000A /* MixDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000B; };
         A0000000000000000000000B /* TimeMachineScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000C; };
-        A0000000000000000000000C /* PlayerTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000D; };
-        A0000000000000000000000D /* ThemeCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000E; };
-        A0000000000000000000000E /* ThemeEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000F; };
+        A0000000000000000000000C /* PlayerStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000D; };
         A0000000000000000000000F /* OpenMusicCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000010; };
         A00000000000000000000010 /* OpenCatalogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000011; };
         A00000000000000000000011 /* PlayerGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000012; };
@@ -47,9 +45,7 @@
         B0000000000000000000000A /* PlaylistMixView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistMixView.swift; sourceTree = "<group>"; };
         B0000000000000000000000B /* MixDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixDeck.swift; sourceTree = "<group>"; };
         B0000000000000000000000C /* TimeMachineScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeMachineScene.swift; sourceTree = "<group>"; };
-        B0000000000000000000000D /* PlayerTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerTheme.swift; sourceTree = "<group>"; };
-        B0000000000000000000000E /* ThemeCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeCanvas.swift; sourceTree = "<group>"; };
-        B0000000000000000000000F /* ThemeEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeEditor.swift; sourceTree = "<group>"; };
+        B0000000000000000000000D /* PlayerStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerStage.swift; sourceTree = "<group>"; };
         B00000000000000000000010 /* OpenMusicCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenMusicCatalog.swift; sourceTree = "<group>"; };
         B00000000000000000000011 /* OpenCatalogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenCatalogView.swift; sourceTree = "<group>"; };
         B00000000000000000000012 /* PlayerGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerGlass.swift; sourceTree = "<group>"; };
@@ -94,8 +90,6 @@
                 B00000000000000000000012,
                 B00000000000000000000011,
                 B00000000000000000000010,
-                B0000000000000000000000F,
-                B0000000000000000000000E,
                 B0000000000000000000000D,
                 B0000000000000000000000C,
                 B0000000000000000000000B,
@@ -149,7 +143,7 @@
         E00000000000000000000001 /* Sources */ = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000B, A0000000000000000000000C, A0000000000000000000000D, A0000000000000000000000E, A0000000000000000000000F, A00000000000000000000010, A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, A00000000000000000000014, A00000000000000000000015, A00000000000000000000016, A00000000000000000000017, A00000000000000000000018, A00000000000000000000019, A0000000000000000000001A, A0000000000000000000001B, A0000000000000000000001C, A00000000000000000000004);
+            files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000B, A0000000000000000000000C, A0000000000000000000000F, A00000000000000000000010, A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, A00000000000000000000014, A00000000000000000000015, A00000000000000000000016, A00000000000000000000017, A00000000000000000000018, A00000000000000000000019, A0000000000000000000001A, A0000000000000000000001B, A0000000000000000000001C, A00000000000000000000004);
             runOnlyForDeploymentPostprocessing = 0;
         };
 /* End PBXSourcesBuildPhase section */
