@@ -428,22 +428,31 @@ struct ContentView: View {
         let artworkRequest = PlayerArtworkRequest(lookup: song.map { ArtworkLookup($0, online: online) },
                                                   trackStep: audio.trackStep)
         return VStack(spacing: 5) {
-            ZStack(alignment: .leading) {
+            ZStack {
                 Capsule()
                     .fill(.white.opacity(0.35))
                     .frame(width: 34, height: 5)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .accessibilityHidden(true)
-                Button {
-                    showingPlayer = false
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.subheadline.weight(.bold))
+                HStack {
+                    Button {
+                        showingPlayer = false
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.subheadline.weight(.bold))
+                            .frame(width: 44, height: 44)
+                            .playerGlass(cornerRadius: 22, interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close Now Playing")
+
+                    Spacer()
+
+                    PlayerRoutePicker()
                         .frame(width: 44, height: 44)
                         .playerGlass(cornerRadius: 22, interactive: true)
+                        .accessibilityLabel("AirPlay")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close Now Playing")
             }
             .padding(.horizontal, 22)
             .padding(.top, 5)
@@ -783,9 +792,6 @@ struct ContentView: View {
                 }
             }
             Spacer(minLength: 0)
-            PlayerRoutePicker()
-                .frame(width: 44, height: 44)
-                .playerGlass(cornerRadius: 22, interactive: true)
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
