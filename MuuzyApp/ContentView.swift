@@ -93,6 +93,7 @@ struct ContentView: View {
     @State private var artworkDirection: CGFloat = 1
     @State private var displayedTrackStep = 0
     @State private var playerFooterHeight: CGFloat = 66
+    @State private var playerBottomInset: CGFloat = 34
     @State private var searchQuery = ""
     @State private var showingDownloads = false
     @State private var downloadedSongQuery = ""
@@ -488,6 +489,7 @@ struct ContentView: View {
             }
 
         }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { playerBottomInset = $0 }
         .overlay(alignment: .bottom) {
             HStack(spacing: 12) {
                 Menu {
@@ -522,20 +524,8 @@ struct ContentView: View {
             .padding(.top, 8)
             .frame(maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { playerFooterHeight = $0 }
-            .background(alignment: .bottom) {
-                Rectangle()
-                    .fill(.regularMaterial)
-                    .frame(height: playerFooterHeight + 32)
-                    .mask {
-                        VStack(spacing: 0) {
-                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 32)
-                            Rectangle()
-                        }
-                    }
-                    .frame(height: playerFooterHeight, alignment: .bottom)
-                    .ignoresSafeArea(edges: .bottom)
-                    .allowsHitTesting(false)
+            .background(alignment: .top) {
+                playerFooterBackdrop
             }
         }
         .background { PlayerStageBackdrop(stage: playerStage, artwork: slidingArtwork) }
@@ -573,6 +563,32 @@ struct ContentView: View {
                 if artworkPosition == destination { previousStageArtwork = nil }
             }
         }
+    }
+
+    private var playerFooterBackdrop: some View {
+        let fadeHeight: CGFloat = 38
+        let extensionHeight = max(playerBottomInset, 34) + 12
+        return Rectangle()
+            .fill(.regularMaterial)
+            .overlay(alignment: .bottom) {
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: PlayerStageBackdrop.base, location: 0.75)
+                ], startPoint: .top, endPoint: .bottom)
+                .frame(height: extensionHeight + 30)
+            }
+            .frame(height: playerFooterHeight + fadeHeight + extensionHeight)
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: fadeHeight)
+                    Rectangle()
+                }
+            }
+            .frame(height: playerFooterHeight, alignment: .top)
+            .offset(y: -fadeHeight)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private var playerPage: some View {
