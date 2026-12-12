@@ -204,8 +204,7 @@ struct LyricsTimingEditor: View {
                         }
                         .buttonStyle(.borderless)
                         Spacer()
-                        Text(LyricTimestamp.label(isCurrentSong ? audio.time : 0))
-                            .font(.body.monospacedDigit())
+                        LyricPlayheadLabel(playhead: audio.playhead, isCurrentSong: isCurrentSong)
                     }
                     Button("Import Lyrics File", systemImage: "doc.badge.plus") { importing = true }
                     Button("Paste or Type Lyrics", systemImage: "text.alignleft") {
@@ -323,7 +322,7 @@ struct LyricsTimingEditor: View {
             set: { if !$0 { wordEditorLine = nil } }
         )) {
             if let id = wordEditorLine, let original = rows.first(where: { $0.id == id }) {
-                LyricWordTimingView(audio: audio, song: song, row: Binding(
+                LyricWordTimingView(audio: audio, playhead: audio.playhead, song: song, row: Binding(
                     get: { rows.first(where: { $0.id == id }) ?? original },
                     set: { updated in
                         guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
@@ -469,8 +468,19 @@ struct LyricsTimingEditor: View {
     }
 }
 
+private struct LyricPlayheadLabel: View {
+    @ObservedObject var playhead: PlaybackPlayhead
+    let isCurrentSong: Bool
+
+    var body: some View {
+        Text(LyricTimestamp.label(isCurrentSong ? playhead.time : 0))
+            .font(.body.monospacedDigit())
+    }
+}
+
 private struct LyricWordTimingView: View {
     @ObservedObject var audio: AudioLibrary
+    @ObservedObject var playhead: PlaybackPlayhead
     let song: LocalSong
     @Binding var row: LyricsTimingEditor.Row
 
@@ -490,12 +500,13 @@ private struct LyricWordTimingView: View {
                 List {
                     Section {
                         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !playing || audio.buffering)) { _ in
+                            let time = playing ? audio.lyricPlaybackTime : playhead.time
                             VStack(alignment: .leading, spacing: 12) {
                                 KaraokeLyricText(text: row.text, wordStarts: wordStarts,
-                                                 time: isCurrentSong ? audio.lyricPlaybackTime : -1,
+                                                 time: isCurrentSong ? time : -1,
                                                  tint: .cyan)
                                     .font(.title2.weight(.bold))
-                                Text(LyricTimestamp.label(isCurrentSong ? audio.lyricPlaybackTime : 0))
+                                Text(LyricTimestamp.label(isCurrentSong ? time : 0))
                                     .font(.subheadline.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }

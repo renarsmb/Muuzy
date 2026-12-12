@@ -35,12 +35,23 @@ struct RecentTrack: Identifiable, Codable {
 }
 
 @MainActor
+final class PlaybackPlayhead: ObservableObject {
+    @Published fileprivate(set) var time: TimeInterval = 0
+}
+
+@MainActor
 final class AudioLibrary: ObservableObject {
     @Published private(set) var songs: [LocalSong] = []
     @Published private(set) var selected: LocalSong?
     @Published private(set) var trackStep = 0
     @Published private(set) var isPlaying = false
-    @Published private(set) var time: TimeInterval = 0
+    let playhead = PlaybackPlayhead()
+    private(set) var time: TimeInterval {
+        get { playhead.time }
+        set {
+            if playhead.time != newValue { playhead.time = newValue }
+        }
+    }
     @Published private(set) var duration: TimeInterval = 0
     @Published var error: String?
     @Published private(set) var buffering = false
@@ -166,6 +177,10 @@ final class AudioLibrary: ObservableObject {
     var queueCount: Int { playbackQueue.entries.count }
     var upNext: [PlaybackQueue.Entry] {
         playbackQueue.upcoming.filter { canPlay($0.song) }
+    }
+
+    var nextPlayableSong: LocalSong? {
+        playbackQueue.upcoming.first { canPlay($0.song) }?.song
     }
 
     var mixArtworkTarget: LocalSong? {
@@ -1046,9 +1061,9 @@ final class AudioLibrary: ObservableObject {
         saveBookmark(force: true)
     }
 
-    func step(by offset: Int) {
+    func step(by offset: Int, restartCurrent: Bool = true) {
         mixArtworkHandoff = nil
-        if offset < 0, time > 3 {
+        if offset < 0, restartCurrent, time > 3 {
             trackStep -= 1
             seek(to: 0)
             return

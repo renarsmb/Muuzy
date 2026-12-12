@@ -109,7 +109,6 @@ struct ContentView: View {
     @State private var libraryPath: [UUID] = []
     @State private var editingLibraryPlaylist = false
     @State private var seeking = false
-    @State private var seekPosition: Double = 0
 
     private struct Accent {
         let name: String
@@ -294,13 +293,14 @@ struct ContentView: View {
             $0.clipShape(RoundedRectangle(cornerRadius: 26))
         }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 12).onEnded { drag in
-                if Self.opensPlayer(for: drag.translation)
-                    || (drag.translation.height < -12 && Self.opensPlayer(for: drag.predictedEndTranslation)) {
-                    showingPlayer = true
-                }
-            }
+            DragGesture(minimumDistance: 12).onEnded(handlePillSwipe)
         )
+        .accessibilityActions {
+            if audio.selected != nil {
+                Button("Previous Track") { audio.step(by: -1, restartCurrent: false) }
+                Button("Next Track") { audio.step(by: 1) }
+            }
+        }
         .frame(maxWidth: 560)
         .padding(.horizontal, 16)
         .padding(.bottom, 7)
@@ -336,8 +336,16 @@ struct ContentView: View {
         .background { pageBackground.ignoresSafeArea() }
     }
 
-    private static func opensPlayer(for translation: CGSize) -> Bool {
-        translation.height <= -28 && -translation.height > abs(translation.width)
+    private func handlePillSwipe(_ drag: DragGesture.Value) {
+        let x = drag.translation.width
+        let y = drag.translation.height
+        if y < -12, -y > abs(x),
+           y <= -28 || drag.predictedEndTranslation.height <= -42 {
+            showingPlayer = true
+        } else if audio.selected != nil, abs(x) > abs(y) * 1.15,
+                  abs(x) >= 34 || (abs(x) > 16 && abs(drag.predictedEndTranslation.width) >= 64) {
+            audio.step(by: x < 0 ? 1 : -1, restartCurrent: false)
+        }
     }
 
     private struct PlayerArtworkRequest: Hashable {
@@ -448,7 +456,7 @@ struct ContentView: View {
         let online = !audio.offlineMode
         let artworkRequest = PlayerArtworkRequest(lookup: song.map { ArtworkLookup($0, online: online) },
                                                   trackStep: audio.trackStep)
-        let nextSong = audio.mixArtworkTarget ?? audio.upNext.first?.song
+        let nextSong = audio.mixArtworkTarget ?? audio.nextPlayableSong
         let nextLookup = nextSong.map { ArtworkLookup($0, online: online) }
         return VStack(spacing: 5) {
             ZStack {
@@ -491,7 +499,7 @@ struct ContentView: View {
                     VStack(spacing: 5) {
                         Button("Edit Lyrics", systemImage: "square.and.pencil") { editingLyrics = song }
                             .buttonStyle(PlayerGlassButtonStyle())
-                        LyricsView(audio: audio, lyrics: playerLyrics, song: song, tint: accent)
+                        LyricsView(audio: audio, playhead: audio.playhead, lyrics: playerLyrics, song: song, tint: accent)
                             .id(song.id)
                             .frame(maxWidth: 560, maxHeight: .infinity)
                             .padding(.horizontal, 22)
@@ -677,41 +685,19 @@ struct ContentView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
-                Slider(value: Binding(
-                    get: { seeking ? seekPosition : audio.time },
-                    set: {
-                        seekPosition = $0
-                        if !seeking { audio.seek(to: $0) }
-                    }
-                ), in: 0...max(audio.duration, 0.01)) { editing in
-                    if editing {
-                        seekPosition = audio.time
-                        seeking = true
-                    } else {
-                        audio.seek(to: seekPosition)
-                        seeking = false
-                    }
-                }
-                .accessibilityLabel("Playback position")
-                .disabled(audio.duration <= 0)
-                HStack {
-                    Text(formattedTime(seeking ? seekPosition : audio.time))
-                    Spacer()
-                    Text(formattedTime(audio.duration))
-                }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                PlaybackPositionControl(playhead: audio.playhead, duration: audio.duration, seeking: $seeking,
+                                        seek: audio.seek(to:))
 
                 transportControls
                     .padding(.top, 8)
             }
             if let song = audio.selected {
-                PlayerLyricPreview(audio: audio, phase: playerLyrics.phase(for: song),
+                PlayerLyricPreview(audio: audio, playhead: audio.playhead, phase: playerLyrics.phase(for: song),
                                    tint: .white.opacity(0.06)) {
                     setShowingLyrics(true)
                 }
             }
-            if let next = audio.upNext.first?.song {
+            if let next = audio.nextPlayableSong {
                 upNextPreview(next)
             }
         }
@@ -911,11 +897,7 @@ struct ContentView: View {
         ZStack {
             Circle().fill(paper)
             Circle().strokeBorder(ink, lineWidth: 2)
-            Image(systemName: "gearshape.fill")
-                .font(.system(size: 29, weight: .medium))
-                .foregroundStyle(ink)
-                .rotationEffect(.degrees(reduceMotion ? 0 : audio.time * 50))
-                .animation(.linear(duration: 0.2), value: audio.time)
+            CassetteSpindle(playhead: audio.playhead, ink: ink)
         }
         .frame(width: 52, height: 52)
     }
@@ -990,10 +972,11 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+            .background { pageBackground.ignoresSafeArea() }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: UUID.self) { id in
                 if let playlist = mixStore.playlists.first(where: { $0.id == id }) {
-                    LibraryPlaylistView(store: mixStore, audio: audio, playlist: playlist) { editing in
+                    LibraryPlaylistView(store: mixStore, audio: audio, playlist: playlist, eraAccent: accent) { editing in
                         editingLibraryPlaylist = editing
                     }
                     .toolbar(.hidden, for: .navigationBar)
@@ -1343,9 +1326,61 @@ struct ContentView: View {
         }
     }
 
+}
+
+private struct PlaybackPositionControl: View {
+    @ObservedObject var playhead: PlaybackPlayhead
+    let duration: TimeInterval
+    @Binding var seeking: Bool
+    let seek: (TimeInterval) -> Void
+    @State private var seekPosition: TimeInterval = 0
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Slider(value: Binding(
+                get: { seeking ? seekPosition : playhead.time },
+                set: {
+                    seekPosition = $0
+                    if !seeking { seek($0) }
+                }
+            ), in: 0...max(duration, 0.01)) { editing in
+                if editing {
+                    seekPosition = playhead.time
+                    seeking = true
+                } else {
+                    seek(seekPosition)
+                    seeking = false
+                }
+            }
+            .accessibilityLabel("Playback position")
+            .disabled(duration <= 0)
+            HStack {
+                Text(formattedTime(seeking ? seekPosition : playhead.time))
+                Spacer()
+                Text(formattedTime(duration))
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+    }
+
     private func formattedTime(_ interval: TimeInterval) -> String {
         let seconds = Int(interval.rounded(.down))
         return "\(seconds / 60):\(String(format: "%02d", seconds % 60))"
+    }
+}
+
+private struct CassetteSpindle: View {
+    @ObservedObject var playhead: PlaybackPlayhead
+    let ink: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Image(systemName: "gearshape.fill")
+            .font(.system(size: 29, weight: .medium))
+            .foregroundStyle(ink)
+            .rotationEffect(.degrees(reduceMotion ? 0 : playhead.time * 50))
+            .animation(reduceMotion ? nil : .linear(duration: 0.2), value: playhead.time)
     }
 }
 

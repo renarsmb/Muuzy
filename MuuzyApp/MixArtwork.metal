@@ -40,9 +40,8 @@ using namespace metal;
     }
 
     if (artworkHeight > 0.0) {
-        half4 base = half4(0.023h, 0.029h, 0.075h, 1.0h);
-        half edge = half(smoothstep(artworkHeight - 58.0, artworkHeight, position.y));
-        pixel = mix(pixel * half4(0.88h, 0.88h, 0.88h, 1.0h), base, edge);
+        half edge = half(smoothstep(artworkHeight - 35.0, artworkHeight, position.y));
+        pixel *= half4(0.88h, 0.88h, 0.88h, 1.0h) * (1.0h - edge);
     }
     return pixel;
 }

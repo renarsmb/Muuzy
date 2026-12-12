@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import PhotosUI
 import SwiftUI
 
@@ -198,6 +199,7 @@ struct LibraryPlaylistView: View {
     @ObservedObject var store: PlaylistMixStore
     @ObservedObject var audio: AudioLibrary
     let playlist: PlaylistMix
+    let eraAccent: Color
     let onEditingChanged: (Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -212,10 +214,8 @@ struct LibraryPlaylistView: View {
     @State private var addingSongs = false
     @State private var showingMixer = false
     @State private var durations: [URL: TimeInterval] = [:]
-    @State private var scrollOffset: CGFloat = 0
+    @State private var artworkScroll = PlaylistArtworkScroll()
     @State private var heroHeight: CGFloat = 340
-
-    private let background = Color(red: 0.023, green: 0.029, blue: 0.075)
 
     private var current: PlaylistMix {
         store.playlists.first { $0.id == playlist.id } ?? playlist
@@ -250,7 +250,11 @@ struct LibraryPlaylistView: View {
         }
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
-        .background { background.ignoresSafeArea() }
+        .background {
+            PlayerGlassBackdrop(accent: eraAccent)
+                .environment(\.colorScheme, .dark)
+                .ignoresSafeArea()
+        }
         .onChange(of: isEditing, initial: true) { _, editing in onEditingChanged(editing) }
         .onAppear { onEditingChanged(isEditing) }
         .onDisappear { onEditingChanged(false) }
@@ -360,7 +364,7 @@ struct LibraryPlaylistView: View {
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             min(heroHeight + 20, geometry.contentOffset.y + geometry.contentInsets.top)
         } action: { _, offset in
-            scrollOffset = offset
+            artworkScroll.offset = offset
         }
         .environment(\.editMode, .constant(isEditing ? .active : .inactive))
     }
@@ -460,13 +464,11 @@ struct LibraryPlaylistView: View {
         .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder
     private func artwork(_ playlist: PlaylistMix, songs: [String: LocalSong],
                          viewportHeight: CGFloat, safeTop: CGFloat) -> some View {
-        if scrollOffset < heroHeight {
-            let first = (draft?.entries ?? playlist.entries).lazy.compactMap { songs[$0.songKey] }.first
-            let y = -max(0, scrollOffset) - safeTop
-            let height = heroHeight + max(0, -scrollOffset) + safeTop
+        let first = (draft?.entries ?? playlist.entries).lazy.compactMap { songs[$0.songKey] }.first
+        return PlaylistScrollingArtwork(scroll: artworkScroll, heroHeight: heroHeight,
+                                        viewportHeight: viewportHeight, safeTop: safeTop) {
             PlaylistCoverArt(url: store.coverURL(playlist.coverID), preview: newCover) {
                 if let first {
                     SongArtwork(song: first, online: !audio.offlineMode) { coverPlaceholder }
@@ -474,18 +476,11 @@ struct LibraryPlaylistView: View {
                     coverPlaceholder
                 }
             }
-            .frame(height: height)
-            .compositingGroup()
-            .layerEffect(ShaderLibrary.muuzyPlaylistBlur(.float(Float(y)), .float(Float(viewportHeight)),
-                                                         .float(Float(height))),
-                         maxSampleOffset: CGSize(width: 13, height: 13))
-            .offset(y: y)
-            .allowsHitTesting(false)
         }
     }
 
     private var coverPlaceholder: some View {
-        LinearGradient(colors: [Color(red: 0.04, green: 0.59, blue: 0.74), background],
+        LinearGradient(colors: [eraAccent.opacity(0.75), Color(red: 0.023, green: 0.029, blue: 0.075)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
             .overlay(alignment: .top) {
                 Image(systemName: "cassette")
@@ -651,6 +646,33 @@ struct LibraryPlaylistView: View {
         selectedPhoto = nil
         newCover = nil
         loadingCover = false
+    }
+}
+
+private final class PlaylistArtworkScroll: ObservableObject {
+    @Published var offset: CGFloat = 0
+}
+
+private struct PlaylistScrollingArtwork<Artwork: View>: View {
+    @ObservedObject var scroll: PlaylistArtworkScroll
+    let heroHeight: CGFloat
+    let viewportHeight: CGFloat
+    let safeTop: CGFloat
+    @ViewBuilder let cover: () -> Artwork
+
+    var body: some View {
+        if scroll.offset < heroHeight {
+            let y = -max(0, scroll.offset) - safeTop
+            let height = heroHeight + max(0, -scroll.offset) + safeTop
+            cover()
+                .frame(height: height)
+                .compositingGroup()
+                .layerEffect(ShaderLibrary.muuzyPlaylistBlur(.float(Float(y)), .float(Float(viewportHeight)),
+                                                             .float(Float(height))),
+                             maxSampleOffset: CGSize(width: 13, height: 13))
+                .offset(y: y)
+                .allowsHitTesting(false)
+        }
     }
 }
 

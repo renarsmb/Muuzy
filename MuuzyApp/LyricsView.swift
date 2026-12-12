@@ -44,6 +44,7 @@ final class PlayerLyrics: ObservableObject {
 
 struct LyricsView: View {
     @ObservedObject var audio: AudioLibrary
+    @ObservedObject var playhead: PlaybackPlayhead
     @ObservedObject var lyrics: PlayerLyrics
     let song: LocalSong
     let tint: Color
@@ -149,7 +150,7 @@ struct LyricsView: View {
         let wordTimed = lines.contains { $0.wordTimings.contains { $0 != nil } }
         return TimelineView(.animation(minimumInterval: 1.0 / 30,
                                        paused: !wordTimed || !audio.isPlaying || audio.buffering)) { _ in
-            let time = wordTimed ? audio.lyricPlaybackTime : audio.time
+            let time = wordTimed ? audio.lyricPlaybackTime : playhead.time
             scrollingLyrics(lines, active: lyrics.activeLine(at: time)?.id, time: time)
         }
     }
@@ -314,6 +315,7 @@ private struct KaraokeWordRenderer: TextRenderer {
 
 struct PlayerLyricPreview: View {
     @ObservedObject var audio: AudioLibrary
+    @ObservedObject var playhead: PlaybackPlayhead
     let phase: PlayerLyrics.Phase
     let tint: Color
     let open: () -> Void
@@ -363,7 +365,7 @@ struct PlayerLyricPreview: View {
             }
             TimelineView(.animation(minimumInterval: 1.0 / 30,
                                    paused: !wordTimed || !audio.isPlaying || audio.buffering)) { _ in
-                let time = wordTimed ? audio.lyricPlaybackTime : audio.time
+                let time = wordTimed ? audio.lyricPlaybackTime : playhead.time
                 let active = lyrics.activeLine(at: time)?.id
                 let start = lines.firstIndex { $0.id == active }
                     ?? lines.firstIndex { $0.start > time } ?? lines.startIndex
