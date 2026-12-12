@@ -16,10 +16,27 @@ enum PlayerStage: Int, CaseIterable, Identifiable {
     }
 }
 
+enum MixArtworkEffect: String, CaseIterable, Identifiable {
+    case ripple, coverSwitch, rotation, slide, cube
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .ripple: "Water Ripple"
+        case .coverSwitch: "Cover Switch"
+        case .rotation: "Rotation"
+        case .slide: "Slide"
+        case .cube: "3D Cube"
+        }
+    }
+}
+
 struct PlayerStageBackdrop: View {
     let stage: PlayerStage
     let artwork: PlayerArtworkSlide
     var blurFullBleed = false
+    var mixArtwork: PlayerMixArtwork? = nil
 
     static let base = Color(white: 0.095)
 
@@ -32,9 +49,15 @@ struct PlayerStageBackdrop: View {
                     let height = geometry.size.height
                     let immersive = stage == .immersive
                     let panelHeight = immersive ? min(height, min(width, 520) + 155) : height
-                    artwork
+                    Group {
+                        if let mixArtwork {
+                            mixArtwork.backdrop
+                        } else {
+                            artwork
+                        }
+                    }
                         .frame(width: width, height: panelHeight, alignment: .top)
-                        .blur(radius: immersive && !blurFullBleed ? 0 : 44, opaque: true)
+                        .blur(radius: immersive && !blurFullBleed && mixArtwork == nil ? 0 : 44, opaque: true)
                         .overlay { Color.black.opacity(immersive && blurFullBleed ? 0.26 : 0) }
                         .overlay {
                             LinearGradient(stops: [
@@ -61,6 +84,125 @@ struct PlayerStageBackdrop: View {
                 kCGImageSourceThumbnailMaxPixelSize: 1280
               ] as CFDictionary) else { return nil }
         return UIImage(cgImage: image)
+    }
+}
+
+struct PlayerMixArtwork: View {
+    let outgoing: UIImage
+    let incoming: UIImage
+    let playing: Bool
+    let spacious: Bool
+    let effect: MixArtworkEffect
+    let progress: () -> Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !playing)) { _ in
+            GeometryReader { geometry in
+                let amount = progress()
+                let movement = smooth(amount)
+                let effect = reduceMotion ? .coverSwitch : self.effect
+                let blendEdges = spacious && effect != .coverSwitch
+                if !spacious || effect != .coverSwitch {
+                    scene(effect, size: geometry.size, amount: amount, movement: movement)
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .opacity(blendEdges ? smooth(amount / 0.12) * (1 - smooth((amount - 0.80) / 0.20)) : 1)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    var backdrop: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !playing)) { _ in
+            GeometryReader { geometry in
+                blend(size: geometry.size, progress: smooth(progress()))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func scene(_ effect: MixArtworkEffect, size: CGSize, amount: Double, movement: Double) -> some View {
+        let position = CGFloat(movement)
+        switch effect {
+        case .coverSwitch:
+            blend(size: size, progress: movement)
+        case .ripple:
+            blend(size: size, progress: movement)
+                .distortionEffect(
+                    ShaderLibrary.muuzyWaterRipple(.float2(Float(size.width), Float(size.height)), .float(Float(amount))),
+                    maxSampleOffset: CGSize(width: 14, height: 14)
+                )
+        case .rotation:
+            rotatingCards(size: size, amount: amount, movement: position)
+        case .slide:
+            ZStack {
+                cover(outgoing, size: size).offset(x: -size.width * position)
+                cover(incoming, size: size).offset(x: size.width * (1 - position))
+            }
+        case .cube:
+            ZStack {
+                cover(outgoing, size: size)
+                    .rotation3DEffect(.degrees(-82 * movement), axis: (x: 0, y: 1, z: 0),
+                                      anchor: .trailing, perspective: 0.62)
+                    .offset(x: -size.width * position)
+                    .brightness(-0.15 * movement)
+                cover(incoming, size: size)
+                    .rotation3DEffect(.degrees(82 * (1 - movement)), axis: (x: 0, y: 1, z: 0),
+                                      anchor: .leading, perspective: 0.62)
+                    .offset(x: size.width * (1 - position))
+                    .brightness(-0.15 * (1 - movement))
+            }
+        }
+    }
+
+    private func rotatingCards(size: CGSize, amount: Double, movement: CGFloat) -> some View {
+        let length = min(size.width, size.height)
+        let tilt = sin(Double.pi * Double(movement))
+        let spread = CGFloat(tilt)
+        let side = length * (1 - 0.23 * spread)
+        return ZStack {
+            card(outgoing, side: side)
+                .rotationEffect(.degrees(-15 * tilt))
+                .rotation3DEffect(.degrees(-24 * tilt), axis: (x: 0.14, y: 1, z: 0),
+                                  perspective: 0.54)
+                .offset(x: -size.width * 0.16 * spread, y: -length * 0.10 * spread)
+                .opacity(1 - smooth((amount - 0.52) / 0.43))
+            card(incoming, side: side)
+                .rotationEffect(.degrees(17 * tilt))
+                .rotation3DEffect(.degrees(21 * tilt), axis: (x: 0.18, y: 1, z: 0),
+                                  perspective: 0.54)
+                .offset(x: size.width * (0.25 * (1 - movement) + 0.07 * spread),
+                        y: length * (0.10 * (1 - movement) + 0.09 * spread))
+                .opacity(smooth(amount / 0.26))
+        }
+    }
+
+    private func blend(size: CGSize, progress: Double) -> some View {
+        cover(outgoing, size: size)
+            .overlay { cover(incoming, size: size).opacity(progress) }
+    }
+
+    private func card(_ image: UIImage, side: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 19)
+        return cover(image, size: CGSize(width: side, height: side))
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.white.opacity(0.18), lineWidth: 0.75) }
+            .shadow(color: .black.opacity(0.28), radius: 11, x: 0, y: 6)
+    }
+
+    private func cover(_ image: UIImage, size: CGSize) -> some View {
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .clipped()
+    }
+
+    private func smooth(_ value: Double) -> Double {
+        let t = min(1, max(0, value))
+        return t * t * (3 - 2 * t)
     }
 }
 

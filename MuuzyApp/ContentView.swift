@@ -77,6 +77,8 @@ struct ContentView: View {
     @AppStorage("muuzy.theme") private var themeOverride = 0
     @AppStorage("muuzy.accent") private var accentName = "Era"
     @AppStorage("muuzy.playerStage") private var playerStage: PlayerStage = .cover
+    @AppStorage("muuzy.mixArtworkEffect") private var mixArtworkEffect: MixArtworkEffect = .rotation
+    @AppStorage("muuzy.shuffleMixArtwork") private var shuffleMixArtwork = false
     @State private var page: Page = .home
     @State private var showingTimeMachine = false
     @State private var showingPlayer = false
@@ -87,6 +89,8 @@ struct ContentView: View {
     @State private var editingLyrics: LocalSong?
     @State private var showingDownloadBrowser = false
     @State private var stageArtwork: UIImage?
+    @State private var mixCoverCache: [ArtworkLookup: UIImage] = [:]
+    @State private var shuffledMixEffect: MixArtworkEffect = .rotation
     @State private var previousStageArtwork: UIImage?
     @State private var artworkPosition: CGFloat = 0
     @State private var artworkStart: CGFloat = -1
@@ -98,6 +102,7 @@ struct ContentView: View {
     @State private var showingDownloads = false
     @State private var downloadedSongQuery = ""
     @State private var showingStagePicker = false
+    @State private var showingMixEffectPicker = false
     @State private var showingEraSettings = false
     @State private var importing = false
     @State private var showingMixes = false
@@ -178,11 +183,13 @@ struct ContentView: View {
         }
         .onChange(of: audio.selected?.id) { _, _ in seeking = false }
         .sheet(isPresented: $showingStagePicker) { PlayerStagePicker(selection: $playerStage) }
+        .sheet(isPresented: $showingMixEffectPicker) { mixEffectPicker }
         .fullScreenCover(isPresented: $showingPlayer, onDismiss: {
             seeking = false
             showingLyrics = false
             stageArtwork = nil
             previousStageArtwork = nil
+            mixCoverCache.removeAll()
         }) {
             if reduceMotion {
                 playerOverlay
@@ -339,8 +346,22 @@ struct ContentView: View {
     }
 
     private var slidingArtwork: PlayerArtworkSlide {
-        PlayerArtworkSlide(image: stageArtwork, previous: previousStageArtwork, position: artworkPosition,
-                           start: artworkStart, direction: artworkDirection)
+        if let song = audio.selected, audio.mixArtworkHandoff == song.id,
+           let image = mixCoverCache[ArtworkLookup(song, online: !audio.offlineMode)] {
+            return PlayerArtworkSlide(image: image, previous: nil, position: 1, start: 0, direction: 1)
+        }
+        return PlayerArtworkSlide(image: stageArtwork, previous: previousStageArtwork, position: artworkPosition,
+                                  start: artworkStart, direction: artworkDirection)
+    }
+
+    private var mixingArtwork: PlayerMixArtwork? {
+        guard let next = audio.mixArtworkTarget, let outgoing = slidingArtwork.image,
+              let incoming = mixCoverCache[ArtworkLookup(next, online: !audio.offlineMode)] else { return nil }
+        return PlayerMixArtwork(outgoing: outgoing, incoming: incoming, playing: audio.isPlaying,
+                               spacious: playerStage == .immersive,
+                               effect: shuffleMixArtwork ? shuffledMixEffect : mixArtworkEffect) {
+            audio.mixArtworkProgress
+        }
     }
 
     private var home: some View {
@@ -427,6 +448,8 @@ struct ContentView: View {
         let online = !audio.offlineMode
         let artworkRequest = PlayerArtworkRequest(lookup: song.map { ArtworkLookup($0, online: online) },
                                                   trackStep: audio.trackStep)
+        let nextSong = audio.mixArtworkTarget ?? audio.upNext.first?.song
+        let nextLookup = nextSong.map { ArtworkLookup($0, online: online) }
         return VStack(spacing: 5) {
             ZStack {
                 Capsule()
@@ -549,7 +572,7 @@ struct ContentView: View {
         }
         .background {
             PlayerStageBackdrop(stage: playerStage, artwork: slidingArtwork,
-                                blurFullBleed: showingLyrics && song != nil)
+                                blurFullBleed: showingLyrics && song != nil, mixArtwork: mixingArtwork)
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showingQueue) {
@@ -566,12 +589,33 @@ struct ContentView: View {
         .task(id: lookup) {
             await playerLyrics.load(lookup, song: audio.selected, duration: audio.duration)
         }
+        .onChange(of: audio.mixArtworkID, initial: true) { _, id in
+            guard id != nil, shuffleMixArtwork else { return }
+            shuffledMixEffect = MixArtworkEffect.allCases.filter { $0 != shuffledMixEffect }.randomElement()
+                ?? mixArtworkEffect
+        }
+        .task(id: nextLookup) {
+            guard let nextSong, let nextLookup, mixCoverCache[nextLookup] == nil,
+                  let data = await AlbumArtwork.shared.data(for: nextSong, online: online),
+                  !Task.isCancelled, let image = PlayerStageBackdrop.thumbnail(from: data) else { return }
+            if mixCoverCache.count >= 3, let discard = mixCoverCache.keys.first(where: { $0 != artworkRequest.lookup }) {
+                mixCoverCache.removeValue(forKey: discard)
+            }
+            mixCoverCache[nextLookup] = image
+        }
         .task(id: artworkRequest) {
-            var incoming: UIImage?
-            if let song, let data = await AlbumArtwork.shared.data(for: song, online: online) {
+            var incoming = artworkRequest.lookup.flatMap { mixCoverCache[$0] }
+            if incoming == nil, let song, let data = await AlbumArtwork.shared.data(for: song, online: online) {
                 incoming = PlayerStageBackdrop.thumbnail(from: data)
             }
             guard !Task.isCancelled else { return }
+            if let song, audio.mixArtworkHandoff == song.id {
+                stageArtwork = incoming
+                previousStageArtwork = nil
+                artworkStart = artworkPosition - 1
+                displayedTrackStep = artworkRequest.trackStep
+                return
+            }
             artworkDirection = artworkRequest.trackStep < displayedTrackStep ? -1 : 1
             displayedTrackStep = artworkRequest.trackStep
             artworkStart = artworkPosition
@@ -734,11 +778,15 @@ struct ContentView: View {
             Color.clear
                 .aspectRatio(playerStage == .immersive ? 1.07 : 1, contentMode: .fit)
                 .overlay {
-                    if stageArtwork == nil {
-                        deviceFace
-                    }
-                    if playerStage != .immersive {
-                        slidingArtwork
+                    if let mixingArtwork {
+                        mixingArtwork
+                    } else {
+                        if slidingArtwork.image == nil {
+                            deviceFace
+                        }
+                        if playerStage != .immersive {
+                            slidingArtwork
+                        }
                     }
                 }
                 .overlay(alignment: .bottom) {
@@ -1121,12 +1169,55 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .accessibilityValue(playerStage.name)
+            Button {
+                showingMixEffectPicker = true
+            } label: {
+                HStack {
+                    Label("Mix Artwork Effect", systemImage: "square.on.square")
+                    Spacer()
+                    Text(shuffleMixArtwork ? "Shuffle" : mixArtworkEffect.title)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                        .accessibilityHidden(true)
+                    Image(systemName: "chevron.right")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .padding(15)
+                .playerGlass(cornerRadius: 22, interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(shuffleMixArtwork ? "Shuffle" : mixArtworkEffect.title)
             Button("Manage Songs", systemImage: "music.note.list") { showingSongManagement = true }
                 .buttonStyle(PlayerGlassButtonStyle())
             Button("Offline Downloader V2", systemImage: "arrow.down.circle") { showingSpotDL = true }
                 .buttonStyle(PlayerGlassButtonStyle())
             Button("Era appearance", systemImage: "paintpalette") { showingEraSettings = true }
                 .buttonStyle(PlayerGlassButtonStyle())
+        }
+    }
+
+    private var mixEffectPicker: some View {
+        NavigationStack {
+            Form {
+                Toggle("Shuffle Effects", isOn: $shuffleMixArtwork)
+                Picker("Animation", selection: $mixArtworkEffect) {
+                    ForEach(MixArtworkEffect.allCases) { effect in
+                        Text(effect.title).tag(effect)
+                    }
+                }
+                .pickerStyle(.inline)
+                .disabled(shuffleMixArtwork)
+            }
+            .glassListBackground()
+            .navigationTitle("Mix Artwork Effect")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showingMixEffectPicker = false }
+                }
+            }
         }
     }
 

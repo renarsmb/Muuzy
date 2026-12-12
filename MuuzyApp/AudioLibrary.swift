@@ -139,6 +139,7 @@ final class AudioLibrary: ObservableObject {
 
     @Published private(set) var mixName: String?
     @Published private(set) var mixingInto: String?
+    private(set) var mixArtworkHandoff: URL?
     @Published private var playbackQueue = PlaybackQueue()
     @Published var repeatMode = RepeatMode(rawValue: UserDefaults.standard.string(forKey: "muuzy.repeat") ?? "") ?? .off {
         didSet {
@@ -167,8 +168,21 @@ final class AudioLibrary: ObservableObject {
         playbackQueue.upcoming.filter { canPlay($0.song) }
     }
 
+    var mixArtworkTarget: LocalSong? {
+        guard let fade, playbackQueue.entries.indices.contains(fade.destination) else { return nil }
+        return resolvedSong(playbackQueue.entries[fade.destination].song)
+    }
+
+    var mixArtworkID: UUID? { fade?.id }
+
+    var mixArtworkProgress: Double {
+        guard let fade, let player else { return 0 }
+        return min(1, max(0, (player.currentTime - fade.beganAt) / fade.duration))
+    }
+
 
     private struct Fade {
+        let id = UUID()
         let incoming: MixDeck
         let destination: Int
         let beganAt: Double
@@ -799,6 +813,7 @@ final class AudioLibrary: ObservableObject {
     }
 
     private func startEntry(at start: Int, playing: Bool, transition: MixTransition? = nil) {
+        mixArtworkHandoff = nil
         cancelFade()
         blockedFade = nil
         previewStop = nil
@@ -1032,6 +1047,7 @@ final class AudioLibrary: ObservableObject {
     }
 
     func step(by offset: Int) {
+        mixArtworkHandoff = nil
         if offset < 0, time > 3 {
             trackStep -= 1
             seek(to: 0)
@@ -1299,6 +1315,7 @@ final class AudioLibrary: ObservableObject {
     }
 
     private func finishFade(_ fade: Fade) {
+        mixArtworkHandoff = mixArtworkTarget?.id
         self.fade = nil
         promote(fade.incoming, to: fade.destination)
     }
