@@ -14,12 +14,12 @@ Open `Muuzy.xcodeproj` in Xcode 26 or later. Select the **Muuzy** scheme and an 
 
 - In **Library**, use **Import Audio** to add tracks from Files. Muuzy keeps a local copy.
 - In **Search**, browse the free music catalog or look up a local song, artist, release, or genre.
-- In **Profile and Settings → Player Stage**, choose one of the three Now Playing styles.
+- In **Profile and Settings → Player Layout**, choose one of the three Now Playing layouts.
 - In **Home → Time Machine**, choose a decade or year. Tap a curated pick to search inside Muuzy.
 
-## Choose a player stage
+## Choose a player layout
 
-Tap the stack icon in **Now Playing** to switch between **Stage 1** with an inset cover, **Stage 2** with blurred artwork behind the cover, and **Stage 3** with full-bleed artwork. Muuzy remembers the selected stage.
+Open **Profile and Settings → Player Layout** to choose **Classic Cover**, **Blurred Background**, or **Full-Bleed Artwork**. Muuzy remembers the selected layout.
 
 Tap the Now Playing pill or swipe up on it to open the full player from Home, Library, or Search. Swipe down to dismiss it without interrupting playback. Home shows recent listening, popular releases, and Time Machine.
 

@@ -231,16 +231,6 @@ struct ContentView: View {
                 .accessibilityLabel("Muuzy")
                 .accessibilityAddTraits(.isHeader)
             Spacer()
-            Button {
-                showingStagePicker = true
-            } label: {
-                Image(systemName: "square.stack")
-                    .font(.system(size: 18, weight: .semibold))
-                    .frame(width: 46, height: 46)
-                    .playerGlass(cornerRadius: 23, interactive: true, tint: lavender.opacity(0.20))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Player Stage")
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 8)
@@ -437,23 +427,7 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close Now Playing")
                 Spacer()
-                Menu {
-                    Picker("Player Stage", selection: $playerStage) {
-                        ForEach(PlayerStage.allCases) { stage in
-                            Text("\(stage.title) · \(stage.name)").tag(stage)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "square.stack")
-                        .font(.subheadline.weight(.bold))
-                        .frame(width: 44, height: 44)
-                        .playerGlass(cornerRadius: 22, interactive: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Player Stage")
-                .accessibilityValue(playerStage.title)
             }
-            .pairedGlass()
             .padding(.horizontal, 22)
             .padding(.top, 5)
             .contentShape(Rectangle())
@@ -1017,8 +991,13 @@ struct ContentView: View {
                 showingStagePicker = true
             } label: {
                 HStack {
-                    Label("Player Stage", systemImage: "square.stack")
+                    Label("Player Layout", systemImage: "square.stack")
                     Spacer()
+                    Text(playerStage.name)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                        .accessibilityHidden(true)
                     Image(systemName: "chevron.right")
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
@@ -1027,6 +1006,7 @@ struct ContentView: View {
                 .playerGlass(cornerRadius: 22, interactive: true)
             }
             .buttonStyle(.plain)
+            .accessibilityValue(playerStage.name)
             Button("Manage Songs", systemImage: "music.note.list") { showingSongManagement = true }
                 .buttonStyle(PlayerGlassButtonStyle())
             Button("Offline Downloader V2", systemImage: "arrow.down.circle") { showingSpotDL = true }

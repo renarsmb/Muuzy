@@ -6,12 +6,11 @@ enum PlayerStage: Int, CaseIterable, Identifiable {
     case cover = 1, ambient, immersive
 
     var id: Self { self }
-    var title: String { "Stage \(rawValue)" }
 
     var name: String {
         switch self {
-        case .cover: "Cover"
-        case .ambient: "Blurred Artwork"
+        case .cover: "Classic Cover"
+        case .ambient: "Blurred Background"
         case .immersive: "Full-Bleed Artwork"
         }
     }
@@ -86,11 +85,10 @@ struct PlayerStagePicker: View {
                                                           lineWidth: selection == stage ? 2 : 1)
                                     }
                                     .accessibilityHidden(true)
-                                Text(stage.title).font(.subheadline.weight(.semibold))
                                 Text(stage.name)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .font(.subheadline.weight(.semibold))
                                     .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.bottom, 8)
@@ -105,7 +103,7 @@ struct PlayerStagePicker: View {
                 .frame(maxWidth: .infinity)
             }
             .background { PlayerStageBackdrop.base.ignoresSafeArea() }
-            .navigationTitle("Player Stage")
+            .navigationTitle("Player Layout")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
