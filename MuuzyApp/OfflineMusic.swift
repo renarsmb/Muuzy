@@ -110,6 +110,7 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
         let trackID: String
         let title: String
         let succeeded: Bool
+        var retryable: Bool? = nil
     }
 
     private enum Job: Codable {
@@ -131,6 +132,11 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
             case .catalog(let track): track.title
             case .convert(let job), .fetch(let job, _), .receipt(let job, _, _): job.song.name
             }
+        }
+
+        var isManagerFile: Bool {
+            if case .fetch(let transfer, _) = self { return transfer.deliveryID != nil }
+            return false
         }
     }
 
@@ -175,6 +181,10 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
         try start(.convert(job), request: job.server.prepare(job))
     }
 
+    func receive(_ delivery: ManagerDelivery, job: SpotDLJob) throws {
+        try start(.fetch(job, delivery.format), request: job.server.deliveredFile(delivery.id))
+    }
+
     func report(_ job: SpotDLJob, installed: Bool, attempt: Int = 0) {
         guard let request = try? job.server.receipt(for: job, installed: installed) else { return }
         try? start(.receipt(job, installed, attempt), request: request)
@@ -190,9 +200,11 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
         guard let job = job(for: downloadTask) else { return }
+        guard let http = downloadTask.response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            finish(job, succeeded: false, retryable: job.isManagerFile)
+            return
+        }
         do {
-            guard let http = downloadTask.response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
             switch job {
             case .catalog(let track):
                 try OfflineMusicFiles.save(location, track: track)
@@ -221,7 +233,7 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
         if case .receipt(let transfer, let installed, let attempt) = job {
             if attempt < 2 { report(transfer, installed: installed, attempt: attempt + 1) }
         } else {
-            finish(job, succeeded: false)
+            finish(job, succeeded: false, retryable: job.isManagerFile)
         }
     }
 
@@ -239,16 +251,16 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
         return (try? JSONDecoder().decode(CatalogTrack.self, from: data)).map(Job.catalog)
     }
 
-    private func finish(_ job: Job, succeeded: Bool) {
+    private func finish(_ job: Job, succeeded: Bool, retryable: Bool = false) {
         guard let trackID = job.trackID else { return }
         switch job {
         case .convert(let transfer), .fetch(let transfer, _):
-            report(transfer, installed: succeeded)
+            if !retryable { report(transfer, installed: succeeded) }
         case .catalog, .receipt:
             break
         }
-        let result = Completion(trackID: trackID, title: job.title, succeeded: succeeded)
-        storeCompletions(Array((savedCompletions + [result]).suffix(100)))
+        let result = Completion(trackID: trackID, title: job.title, succeeded: succeeded, retryable: retryable)
+        if !retryable { storeCompletions(Array((savedCompletions + [result]).suffix(100))) }
         NotificationCenter.default.post(name: Self.didComplete, object: result)
     }
 

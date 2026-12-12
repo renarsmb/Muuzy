@@ -9,7 +9,9 @@ struct SpotDLSong: Codable, Identifiable {
     let coverURL: URL?
     let url: URL
 
-    var id: String { "spotdl:" + url.lastPathComponent }
+    var id: String {
+        (url.scheme == "muuzy-file" ? "me-manager:" : "spotdl:") + url.lastPathComponent
+    }
 
     private enum CodingKeys: String, CodingKey {
         case name, artist, url
@@ -22,8 +24,37 @@ struct SpotDLJob: Codable {
     let server: SpotDLConnection
     let clientID: String
     let song: SpotDLSong
+    let deliveryID: String?
 
-    var transferID: String { "\(clientID)_\(song.url.lastPathComponent)" }
+    init(server: SpotDLConnection, clientID: String, song: SpotDLSong, deliveryID: String? = nil) {
+        self.server = server
+        self.clientID = clientID
+        self.song = song
+        self.deliveryID = deliveryID
+    }
+
+    var transferID: String { deliveryID ?? "\(clientID)_\(song.url.lastPathComponent)" }
+}
+
+struct ManagerDelivery: Decodable {
+    let id: String
+    let song: SpotDLSong
+    let format: String
+}
+
+enum ManagerConnectionStatus: Equatable {
+    case checking, connected, pairAgain, unreachable, updateManager, invalidInbox
+
+    var message: String {
+        switch self {
+        case .checking: "Checking the connection to ME manager…"
+        case .connected: "Connected. Songs queued on Windows arrive in Library → Downloads."
+        case .pairAgain: "Pair again using a new code from ME manager."
+        case .unreachable: "Can’t reach ME manager. Check that its server is running, both devices use the same Wi-Fi, and Muuzy has Local Network access."
+        case .updateManager: "Update ME manager on Windows to receive songs queued there."
+        case .invalidInbox: "ME manager sent an unreadable song queue. Restart it and try again."
+        }
+    }
 }
 
 struct SpotDLConnection: Codable {
@@ -153,10 +184,44 @@ struct SpotDLConnection: Codable {
     }
 
     func receipt(for job: SpotDLJob, installed: Bool) throws -> URLRequest {
-        try request("transfers/receipt", method: "POST", items: [
+        if let identifier = job.deliveryID {
+            return try request("inbox/receipt", method: "POST", items: [
+                .init(name: "transfer_id", value: identifier), .init(name: "result", value: installed ? "installed" : "failed")
+            ])
+        }
+        return try request("transfers/receipt", method: "POST", items: [
             .init(name: "client_id", value: job.clientID), .init(name: "transfer_id", value: job.transferID),
             .init(name: "result", value: installed ? "installed" : "failed")
         ])
+    }
+
+    func inbox() async throws -> [ManagerDelivery] {
+        var request = try request("inbox")
+        request.timeoutInterval = 8
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw URLError(.badServerResponse) }
+        switch status {
+        case 200:
+            do { return try JSONDecoder().decode([ManagerDelivery].self, from: data) }
+            catch { throw InboxFailure.invalidResponse }
+        case 401, 403: throw InboxFailure.expiredPairing
+        case 404: throw InboxFailure.unsupported
+        default: throw URLError(.badServerResponse)
+        }
+    }
+
+    enum InboxFailure: Error {
+        case expiredPairing, unsupported, invalidResponse
+    }
+
+    func deliveredFile(_ identifier: String) throws -> URLRequest {
+        try request("inbox/file", items: [.init(name: "transfer_id", value: identifier)])
+    }
+
+    func confirmExisting(_ job: SpotDLJob) async throws {
+        var request = try receipt(for: job, installed: true)
+        request.timeoutInterval = 8
+        _ = try await perform(request)
     }
 
     func prepare(_ job: SpotDLJob) throws -> URLRequest {
@@ -224,6 +289,7 @@ struct SpotDLConnection: Codable {
 
 struct SpotDLView: View {
     @ObservedObject var audio: AudioLibrary
+    @Binding var managerStatus: ManagerConnectionStatus
     @Environment(\.dismiss) private var dismiss
     @AppStorage("muuzy.spotdl.address") private var address = ""
     @State private var code = ""
@@ -239,12 +305,12 @@ struct SpotDLView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Windows companion") {
+                Section("ME manager") {
                     TextField("192.168.1.25:8787", text: $address)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
-                    if paired {
+                    if usablePairing {
                         Button("Forget Pairing", role: .destructive) {
                             connection?.unpair()
                             reset()
@@ -257,15 +323,20 @@ struct SpotDLView: View {
                             .foregroundStyle(.secondary)
                         Button("Cancel Pairing", role: .cancel) { reset() }
                     } else {
-                        SecureField("Pairing code from Windows", text: $code)
+                        SecureField("Pairing code from ME manager", text: $code)
                             .keyboardType(.numberPad)
                         Button("Pair", systemImage: "link") { pair() }
                             .disabled(connection == nil || code.count != 6 || busy)
                         Button("Show Code on This iPhone", systemImage: "iphone") { showPhoneCode() }
                             .disabled(connection == nil || busy)
                     }
+                    if paired {
+                        Text(managerStatus.message)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                if paired {
+                if usablePairing {
                     Section {
                         TextField("Song name or Spotify playlist link", text: $query)
                             .submitLabel(.search)
@@ -311,7 +382,7 @@ struct SpotDLView: View {
             .safeAreaInset(edge: .bottom) {
                 if !selection.isEmpty {
                     Button("Download \(selection.count) Songs", systemImage: "arrow.down.circle.fill") {
-                        guard let connection, paired else { return }
+                        guard let connection, usablePairing else { return }
                         audio.queueSpotDL(results.filter { selection.contains($0.id) }, server: connection)
                         dismiss()
                     }
@@ -327,6 +398,7 @@ struct SpotDLView: View {
     }
 
     private var connection: SpotDLConnection? { SpotDLConnection(address) }
+    private var usablePairing: Bool { paired && managerStatus != .pairAgain }
 
     private func reset() {
         work?.cancel()
@@ -345,6 +417,7 @@ struct SpotDLView: View {
         run {
             try await connection.pair(code: pin)
             if !Task.isCancelled {
+                managerStatus = .checking
                 paired = true
                 code = ""
             }
@@ -360,6 +433,7 @@ struct SpotDLView: View {
             defer { if !Task.isCancelled { phoneCode = nil } }
             try await connection.completePhonePairing(pairing)
             try Task.checkCancellation()
+            managerStatus = .checking
             paired = true
         }
     }

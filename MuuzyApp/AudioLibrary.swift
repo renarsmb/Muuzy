@@ -191,6 +191,7 @@ final class AudioLibrary: ObservableObject {
     private var sessionObservers: Set<AnyCancellable> = []
     private var downloadObserver: AnyCancellable?
     private var finishedSinceLaunch: Set<String> = []
+    private var managerRetryAfter: [String: Date] = [:]
 
     private var failedEntries: Set<PlaybackQueue.Entry.ID> = []
     private var wantsPlayback = false
@@ -341,6 +342,28 @@ final class AudioLibrary: ObservableObject {
         songs.contains { $0.spotDLTrackID == track.id && FileManager.default.fileExists(atPath: $0.url.path) }
     }
 
+    func receiveFromManager(_ deliveries: [ManagerDelivery], server: SpotDLConnection) async {
+        guard !deliveries.isEmpty else { return }
+        let active = await OfflineMusicDownloads.shared.activeTrackIDs()
+        let now = Date()
+        managerRetryAfter = managerRetryAfter.filter { $0.value > now }
+        for item in deliveries {
+            guard !Task.isCancelled else { return }
+            let job = SpotDLJob(server: server, clientID: "me-manager", song: item.song, deliveryID: item.id)
+            if hasSpotDLSong(item.song) {
+                try? await server.confirmExisting(job)
+                continue
+            }
+            guard managerRetryAfter[item.song.id] == nil, !active.contains(item.song.id),
+                  downloading.insert(item.song.id).inserted else { continue }
+            do {
+                try OfflineMusicDownloads.shared.receive(item, job: job)
+            } catch {
+                downloadFinished(.init(trackID: item.song.id, title: item.song.name, succeeded: false, retryable: true))
+            }
+        }
+    }
+
     func queueSpotDL(_ songs: [SpotDLSong], server: SpotDLConnection) {
         let batch = songs.filter { !hasSpotDLSong($0) && downloading.insert($0.id).inserted }
         guard !batch.isEmpty else { return }
@@ -399,6 +422,10 @@ final class AudioLibrary: ObservableObject {
     private func downloadFinished(_ result: OfflineMusicDownloads.Completion) {
         finishedSinceLaunch.insert(result.trackID)
         downloading.remove(result.trackID)
+        if result.retryable == true {
+            managerRetryAfter[result.trackID] = Date().addingTimeInterval(10)
+            return
+        }
         if result.succeeded { reload() }
         showDownloadNotice(DownloadNotice(id: result.id, title: result.title, succeeded: result.succeeded))
     }

@@ -92,6 +92,9 @@ struct ContentView: View {
     @StateObject private var downloadBrowser = MusicDownloadBrowser()
     @StateObject private var mixStore = PlaylistMixStore()
     @StateObject private var themeStore = PlayerThemeStore()
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("muuzy.spotdl.address") private var managerAddress = ""
+    @State private var managerStatus: ManagerConnectionStatus = .checking
     @AppStorage("muuzy.era") private var era: Era = .eighties
     @AppStorage("muuzy.year") private var storedYear = 0
     @AppStorage("muuzy.theme") private var themeOverride = 0
@@ -144,6 +147,31 @@ struct ContentView: View {
             ? saved : PlayerControl.allCases
     }
 
+    @MainActor private func watchManager(_ server: SpotDLConnection) async {
+        managerStatus = .checking
+        while !Task.isCancelled {
+            if server.paired {
+                do {
+                    let deliveries = try await server.inbox()
+                    try Task.checkCancellation()
+                    managerStatus = .connected
+                    await audio.receiveFromManager(deliveries, server: server)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    switch error as? SpotDLConnection.InboxFailure {
+                    case .expiredPairing: managerStatus = .pairAgain
+                    case .unsupported: managerStatus = .updateManager
+                    case .invalidResponse: managerStatus = .invalidInbox
+                    case nil: managerStatus = .unreachable
+                    }
+                }
+            } else {
+                managerStatus = .checking
+            }
+            try? await Task.sleep(for: .seconds(managerStatus == .connected || managerStatus == .checking ? 3 : 6))
+        }
+    }
+
     var body: some View {
         TabView(selection: $page) {
             ForEach(Page.allCases) { item in
@@ -158,6 +186,10 @@ struct ContentView: View {
         .tabBarMinimizeBehavior(.never)
         .tint(isDark ? accent : ink)
         .modifier(DownloadToast(audio: audio))
+        .task(id: scenePhase == .active ? managerAddress : nil) {
+            guard scenePhase == .active, let server = SpotDLConnection(managerAddress) else { return }
+            await watchManager(server)
+        }
         .onChange(of: downloadBrowser.downloadCount) { _, _ in showingDownloadBrowser = false }
         .sheet(isPresented: $showingDownloadBrowser) {
             MusicDownloadBrowserView(browser: downloadBrowser)
@@ -170,7 +202,7 @@ struct ContentView: View {
             showingLyrics = false
         }) { playerOverlay }
         .sheet(isPresented: $showingSongManagement) { ManageSongsView(audio: audio) }
-        .sheet(isPresented: $showingSpotDL) { SpotDLView(audio: audio) }
+        .sheet(isPresented: $showingSpotDL) { SpotDLView(audio: audio, managerStatus: $managerStatus) }
         .sheet(isPresented: $showingEraSettings) { eraSettings }
         .sheet(isPresented: $showingMixes) {
             PlaylistMixView(store: mixStore, audio: audio) { showingMixes = false }

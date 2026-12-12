@@ -2,7 +2,7 @@ name: iOS Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/muuzy-ios-receive']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -63,6 +63,7 @@ jobs:
     name: Package unsigned iPhone IPA
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.package_ipa) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/codex/muuzy-ios-receive') ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: macos-15
     timeout-minutes: 20
