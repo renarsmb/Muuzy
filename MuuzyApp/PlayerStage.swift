@@ -48,7 +48,7 @@ struct PlayerStageBackdrop: View {
                     let width = geometry.size.width
                     let height = geometry.size.height
                     let immersive = stage == .immersive
-                    let panelHeight = immersive ? min(height, min(width, 520) + 155) : height
+                    let panelHeight = immersive && !blurFullBleed ? min(height, min(width, 520) + 155) : height
                     Group {
                         if let mixArtwork {
                             mixArtwork.backdrop
@@ -58,6 +58,7 @@ struct PlayerStageBackdrop: View {
                     }
                         .frame(width: width, height: panelHeight, alignment: .top)
                         .blur(radius: immersive && !blurFullBleed && mixArtwork == nil ? 0 : 44, opaque: true)
+                        .clipped()
                         .overlay { Color.black.opacity(immersive && blurFullBleed ? 0.26 : 0) }
                         .overlay {
                             LinearGradient(stops: [
