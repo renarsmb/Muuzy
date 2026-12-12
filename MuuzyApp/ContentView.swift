@@ -152,10 +152,10 @@ struct ContentView: View {
         while !Task.isCancelled {
             if server.paired {
                 do {
-                    let deliveries = try await server.inbox()
+                    let inbox = try await server.inbox()
                     try Task.checkCancellation()
                     managerStatus = .connected
-                    await audio.receiveFromManager(deliveries, server: server)
+                    await audio.receiveFromManager(inbox, server: server)
                 } catch {
                     guard !Task.isCancelled else { return }
                     switch error as? SpotDLConnection.InboxFailure {
@@ -185,7 +185,7 @@ struct ContentView: View {
         }
         .tabBarMinimizeBehavior(.never)
         .tint(isDark ? accent : ink)
-        .modifier(DownloadToast(audio: audio))
+        .modifier(DownloadToast(audio: audio, showManagerProgress: managerStatus == .connected))
         .task(id: scenePhase == .active ? managerAddress : nil) {
             guard scenePhase == .active, let server = SpotDLConnection(managerAddress) else { return }
             await watchManager(server)

@@ -108,12 +108,13 @@ final class AudioLibrary: ObservableObject {
 
     struct DownloadNotice: Identifiable {
         var id = UUID()
-        let title: String
-        let succeeded: Bool
+        var saved = 0
+        var failed = 0
+        var completionIDs: Set<UUID> = []
     }
 
     @Published private(set) var downloadNotice: DownloadNotice?
-    private var queuedNotices: [DownloadNotice] = []
+    @Published private(set) var managerProgress: ManagerTransferProgress?
     @Published var offlineMode = UserDefaults.standard.bool(forKey: "muuzy.offlineMode") {
         didSet {
             UserDefaults.standard.set(offlineMode, forKey: "muuzy.offlineMode")
@@ -192,6 +193,8 @@ final class AudioLibrary: ObservableObject {
     private var downloadObserver: AnyCancellable?
     private var finishedSinceLaunch: Set<String> = []
     private var managerRetryAfter: [String: Date] = [:]
+    private var localDownloadsAwaitingReload: Set<String> = []
+    private var downloadReload: Task<Void, Never>?
 
     private var failedEntries: Set<PlaybackQueue.Entry.ID> = []
     private var wantsPlayback = false
@@ -339,25 +342,34 @@ final class AudioLibrary: ObservableObject {
     }
 
     func hasSpotDLSong(_ track: SpotDLSong) -> Bool {
-        songs.contains { $0.spotDLTrackID == track.id && FileManager.default.fileExists(atPath: $0.url.path) }
+        localDownloadsAwaitingReload.contains(track.id)
+            || songs.contains { $0.spotDLTrackID == track.id && FileManager.default.fileExists(atPath: $0.url.path) }
     }
 
-    func receiveFromManager(_ deliveries: [ManagerDelivery], server: SpotDLConnection) async {
-        guard !deliveries.isEmpty else { return }
+    func receiveFromManager(_ inbox: ManagerInbox, server: SpotDLConnection) async {
+        guard !inbox.deliveries.isEmpty else {
+            if managerProgress != nil { managerProgress = nil }
+            return
+        }
+        let progress = ManagerTransferProgress(remaining: inbox.remaining,
+                                               total: inbox.remaining.map { max($0, managerProgress?.total ?? 0) })
+        if managerProgress != progress { managerProgress = progress }
         let active = await OfflineMusicDownloads.shared.activeTrackIDs()
+        var availableSlots = max(0, 4 - active.count)
         let now = Date()
         managerRetryAfter = managerRetryAfter.filter { $0.value > now }
-        for item in deliveries {
+        for item in inbox.deliveries {
             guard !Task.isCancelled else { return }
             let job = SpotDLJob(server: server, clientID: "me-manager", song: item.song, deliveryID: item.id)
             if hasSpotDLSong(item.song) {
                 try? await server.confirmExisting(job)
                 continue
             }
-            guard managerRetryAfter[item.song.id] == nil, !active.contains(item.song.id),
+            guard availableSlots > 0, managerRetryAfter[item.song.id] == nil, !active.contains(item.song.id),
                   downloading.insert(item.song.id).inserted else { continue }
             do {
                 try OfflineMusicDownloads.shared.receive(item, job: job)
+                availableSlots -= 1
             } catch {
                 downloadFinished(.init(trackID: item.song.id, title: item.song.name, succeeded: false, retryable: true))
             }
@@ -373,7 +385,7 @@ final class AudioLibrary: ObservableObject {
                 try await server.connect(clientID: clientID)
             } catch {
                 for song in batch { downloading.remove(song.id) }
-                showDownloadNotice(.init(title: "Companion connection", succeeded: false))
+                showDownloadNotice(succeeded: false, count: batch.count)
                 return
             }
             let jobs = batch.map { SpotDLJob(server: server, clientID: clientID, song: $0) }
@@ -393,16 +405,19 @@ final class AudioLibrary: ObservableObject {
         }
     }
 
-    private func showDownloadNotice(_ notice: DownloadNotice) {
-        if downloadNotice == nil { downloadNotice = notice }
-        else { queuedNotices.append(notice) }
+    private func showDownloadNotice(succeeded: Bool, count: Int = 1, completionID: UUID? = nil) {
+        var notice = downloadNotice ?? DownloadNotice()
+        if let completionID, !notice.completionIDs.insert(completionID).inserted { return }
+        if succeeded { notice.saved += count }
+        else { notice.failed += count }
+        notice.id = UUID()
+        downloadNotice = notice
     }
 
     func dismissDownloadNotice(_ id: DownloadNotice.ID) {
-        OfflineMusicDownloads.shared.dismissCompletion(id)
-        if downloadNotice?.id == id {
-            downloadNotice = queuedNotices.isEmpty ? nil : queuedNotices.removeFirst()
-        }
+        guard let notice = downloadNotice, notice.id == id else { return }
+        OfflineMusicDownloads.shared.dismissCompletions(notice.completionIDs)
+        downloadNotice = nil
     }
 
     private func observeDownloads() {
@@ -426,8 +441,20 @@ final class AudioLibrary: ObservableObject {
             managerRetryAfter[result.trackID] = Date().addingTimeInterval(10)
             return
         }
-        if result.succeeded { reload() }
-        showDownloadNotice(DownloadNotice(id: result.id, title: result.title, succeeded: result.succeeded))
+        if result.succeeded { refreshLibraryAfterDownload(result.trackID) }
+        showDownloadNotice(succeeded: result.succeeded, completionID: result.id)
+    }
+
+    private func refreshLibraryAfterDownload(_ trackID: String) {
+        localDownloadsAwaitingReload.insert(trackID)
+        guard downloadReload == nil else { return }
+        downloadReload = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self else { return }
+            self.reload()
+            self.localDownloadsAwaitingReload.removeAll()
+            self.downloadReload = nil
+        }
     }
 
     func saveBrowserDownload(_ location: URL, suggestedName: String, finished: @escaping () -> Void) {
@@ -436,7 +463,7 @@ final class AudioLibrary: ObservableObject {
             do {
                 let (song, duration) = try await OfflineMusicFiles.saveBrowserFile(location, suggestedName: suggestedName)
                 reload()
-                showDownloadNotice(DownloadNotice(title: song.title, succeeded: true))
+                showDownloadNotice(succeeded: true)
                 do {
                     _ = try await LyricsClient().lyrics(for: song, duration: duration)
                 } catch {
@@ -449,8 +476,8 @@ final class AudioLibrary: ObservableObject {
         }
     }
 
-    func reportBrowserDownloadFailure(_ filename: String) {
-        showDownloadNotice(DownloadNotice(title: filename, succeeded: false))
+    func reportBrowserDownloadFailure(_: String) {
+        showDownloadNotice(succeeded: false)
     }
 
     private func reload() {

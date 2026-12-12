@@ -42,6 +42,11 @@ struct ManagerDelivery: Decodable {
     let format: String
 }
 
+struct ManagerInbox {
+    let deliveries: [ManagerDelivery]
+    let remaining: Int?
+}
+
 enum ManagerConnectionStatus: Equatable {
     case checking, connected, pairAgain, unreachable, updateManager, invalidInbox
 
@@ -195,14 +200,19 @@ struct SpotDLConnection: Codable {
         ])
     }
 
-    func inbox() async throws -> [ManagerDelivery] {
+    func inbox() async throws -> ManagerInbox {
         var request = try request("inbox")
         request.timeoutInterval = 8
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw URLError(.badServerResponse) }
-        switch status {
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        switch http.statusCode {
         case 200:
-            do { return try JSONDecoder().decode([ManagerDelivery].self, from: data) }
+            do {
+                let deliveries = try JSONDecoder().decode([ManagerDelivery].self, from: data)
+                let count = http.value(forHTTPHeaderField: "X-Muuzy-Queue-Count").flatMap(Int.init)
+                let remaining = count.map { max($0, deliveries.count) } ?? (deliveries.count < 50 ? deliveries.count : nil)
+                return ManagerInbox(deliveries: deliveries, remaining: remaining)
+            }
             catch { throw InboxFailure.invalidResponse }
         case 401, 403: throw InboxFailure.expiredPairing
         case 404: throw InboxFailure.unsupported
@@ -334,6 +344,9 @@ struct SpotDLView: View {
                         Text(managerStatus.message)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                    }
+                    if managerStatus == .connected, let progress = audio.managerProgress {
+                        ManagerProgressLabel(progress: progress)
                     }
                 }
                 if usablePairing {

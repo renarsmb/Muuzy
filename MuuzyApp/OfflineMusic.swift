@@ -146,8 +146,9 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
         return (try? JSONDecoder().decode([Completion].self, from: data)) ?? []
     }
 
-    func dismissCompletion(_ id: UUID) {
-        storeCompletions(savedCompletions.filter { $0.id != id })
+    func dismissCompletions(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        storeCompletions(savedCompletions.filter { !ids.contains($0.id) })
     }
 
     private func storeCompletions(_ results: [Completion]) {
@@ -266,35 +267,71 @@ final class OfflineMusicDownloads: NSObject, URLSessionDownloadDelegate {
 
 }
 
+struct ManagerTransferProgress: Equatable {
+    let remaining: Int?
+    let total: Int?
+}
+
+struct ManagerProgressLabel: View {
+    let progress: ManagerTransferProgress
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Receiving songs from ME manager")
+                .font(.subheadline.weight(.semibold))
+            if let remaining = progress.remaining, let total = progress.total, total > 0 {
+                ProgressView(value: Double(total - remaining), total: Double(total))
+                Text("\(remaining) remaining")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ProgressView()
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct DownloadToast: ViewModifier {
     @ObservedObject var audio: AudioLibrary
+    var showManagerProgress = false
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         let notice = audio.downloadNotice
         content
             .overlay(alignment: .top) {
-                if let notice {
-                    HStack(spacing: 10) {
-                        Image(systemName: notice.succeeded ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                            .foregroundStyle(notice.succeeded ? Color.green : Color.orange)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(notice.succeeded ? "Saved for offline playback" : "Download failed")
-                                .font(.subheadline.weight(.semibold))
-                            Text(notice.title)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                VStack(spacing: 8) {
+                    if let notice {
+                        HStack(spacing: 10) {
+                            Image(systemName: notice.failed == 0 ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                                .foregroundStyle(notice.failed == 0 ? Color.green : Color.orange)
+                            VStack(alignment: .leading, spacing: 3) {
+                                if notice.saved > 0 {
+                                    Text(notice.saved == 1 ? "1 song saved" : "\(notice.saved) songs saved")
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                                if notice.failed > 0 {
+                                    Text(notice.failed == 1 ? "1 song couldn’t be saved" : "\(notice.failed) songs couldn’t be saved")
+                                        .font(.subheadline)
+                                }
+                            }
                         }
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 11)
+                        .playerGlass(cornerRadius: 22)
+                        .accessibilityElement(children: .combine)
                     }
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 11)
-                    .playerGlass(cornerRadius: 22)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .accessibilityElement(children: .combine)
-                    .allowsHitTesting(false)
+                    if showManagerProgress, let progress = audio.managerProgress {
+                        ManagerProgressLabel(progress: progress)
+                            .frame(maxWidth: 290, alignment: .leading)
+                            .padding(12)
+                            .playerGlass(cornerRadius: 18)
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .allowsHitTesting(false)
             }
             .task(id: scenePhase == .active ? notice?.id : nil) {
                 guard scenePhase == .active, let notice else { return }
