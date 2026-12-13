@@ -363,11 +363,12 @@ struct ContentView: View {
     }
 
     private var mixingArtwork: PlayerMixArtwork? {
-        guard let next = audio.mixArtworkTarget, let outgoing = slidingArtwork.image,
-              let incoming = mixCoverCache[ArtworkLookup(next, online: !audio.offlineMode)] else { return nil }
-        return PlayerMixArtwork(outgoing: outgoing, incoming: incoming, playing: audio.isPlaying,
+        guard let next = audio.mixArtworkTarget, let id = audio.mixArtworkID else { return nil }
+        let incoming = mixCoverCache[ArtworkLookup(next, online: !audio.offlineMode)]
+        return PlayerMixArtwork(outgoing: slidingArtwork.image, incoming: incoming, playing: audio.isPlaying,
                                spacious: playerStage == .immersive,
-                               effect: shuffleMixArtwork ? shuffledMixEffect : mixArtworkEffect) {
+                               effect: shuffleMixArtwork ? shuffledMixEffect : mixArtworkEffect,
+                               mixID: id, duration: audio.mixArtworkDuration) {
             audio.mixArtworkProgress
         }
     }

@@ -242,6 +242,11 @@ final class AudioLibrary: ObservableObject {
 
     var mixArtworkID: UUID? { fade?.id }
 
+    var mixArtworkDuration: Double {
+        guard let fade, let player else { return 0 }
+        return fade.duration / max(0.01, Double(player.rate))
+    }
+
     var mixArtworkProgress: Double {
         guard let fade, let player else { return 0 }
         return min(1, max(0, (player.currentTime - fade.beganAt) / fade.duration))

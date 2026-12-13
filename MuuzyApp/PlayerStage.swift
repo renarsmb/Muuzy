@@ -45,7 +45,7 @@ struct PlayerStageBackdrop: View {
         GeometryReader { geometry in
             ZStack(alignment: .top) {
                 Self.base
-                if artwork.hasImage, stage != .cover {
+                if (artwork.hasImage || mixArtwork != nil), stage != .cover {
                     let width = geometry.size.width
                     let height = geometry.size.height
                     let immersive = stage == .immersive
@@ -159,40 +159,95 @@ struct PlayerStageBackdrop: View {
 }
 
 struct PlayerMixArtwork: View {
-    let outgoing: UIImage
-    let incoming: UIImage
+    let outgoing: UIImage?
+    let incoming: UIImage?
     let playing: Bool
     let spacious: Bool
     let effect: MixArtworkEffect
+    let mixID: UUID
+    let duration: Double
     let progress: () -> Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: !playing)) { _ in
-            GeometryReader { geometry in
-                let amount = progress()
-                let movement = smooth(amount)
-                let effect = reduceMotion ? .coverSwitch : self.effect
-                let blendEdges = spacious && effect != .coverSwitch
-                if !spacious || effect != .coverSwitch {
-                    scene(effect, size: geometry.size, amount: amount, movement: movement)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .opacity(blendEdges ? smooth(amount / 0.12) * (1 - smooth((amount - 0.80) / 0.20)) : 1)
-                }
-            }
+        animated { amount in
+            MixArtworkFrame(outgoing: outgoing, incoming: incoming, spacious: spacious,
+                            effect: reduceMotion ? .coverSwitch : effect, amount: amount)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
     var backdrop: some View {
-        let fadedOutgoing = PlayerStageBackdrop.blurredMixCover(outgoing)
-        let fadedIncoming = PlayerStageBackdrop.blurredMixCover(incoming)
-        return TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !playing)) { _ in
+        let fadedOutgoing = outgoing.map { PlayerStageBackdrop.blurredMixCover($0) }
+        let fadedIncoming = incoming.map { PlayerStageBackdrop.blurredMixCover($0) }
+        return animated { amount in
             GeometryReader { geometry in
-                cover(fadedOutgoing, size: geometry.size)
-                    .overlay { cover(fadedIncoming, size: geometry.size).opacity(smooth(progress())) }
+                ZStack {
+                    if let fadedOutgoing {
+                        backdropImage(fadedOutgoing, size: geometry.size)
+                    }
+                    if let fadedIncoming {
+                        backdropImage(fadedIncoming, size: geometry.size)
+                            .opacity(amount)
+                    } else {
+                        PlayerStageBackdrop.base.opacity(amount)
+                    }
+                }
             }
+        }
+    }
+
+    private func backdropImage(_ image: UIImage, size: CGSize) -> some View {
+        Image(uiImage: image).resizable().scaledToFill()
+            .frame(width: size.width, height: size.height).clipped()
+    }
+
+    private func animated<Content: View>(@ViewBuilder content: @escaping (Double) -> Content) -> some View {
+        MixArtworkAnimation(playing: playing, duration: duration, progress: progress, content: content)
+            .id(mixID)
+    }
+}
+
+private struct MixArtworkAnimation<Content: View>: View {
+    let playing: Bool
+    let duration: Double
+    let progress: () -> Double
+    let content: (Double) -> Content
+    @State private var amount: Double?
+
+    var body: some View {
+        content(amount ?? progress())
+            .task(id: playing) {
+                let position = progress()
+                withAnimation(nil) { amount = position }
+                guard playing, position < 1 else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                withAnimation(.linear(duration: max(0.01, duration * (1 - position)))) {
+                    amount = 1
+                }
+            }
+    }
+}
+
+private struct MixArtworkFrame: View, Animatable {
+    let outgoing: UIImage?
+    let incoming: UIImage?
+    let spacious: Bool
+    let effect: MixArtworkEffect
+    var amount: Double
+
+    var animatableData: Double {
+        get { amount }
+        set { amount = newValue }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            scene(effect, size: geometry.size, amount: amount, movement: smooth(amount))
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .opacity(spacious ? smooth(amount / 0.10) * (1 - smooth((amount - 0.86) / 0.14)) : 1)
         }
     }
 
@@ -235,15 +290,17 @@ struct PlayerMixArtwork: View {
         let length = min(size.width, size.height)
         let tilt = sin(Double.pi * Double(movement))
         let spread = CGFloat(tilt)
-        let side = length * (1 - 0.23 * spread)
+        let scale = 1 - 0.23 * spread
         return ZStack {
-            card(outgoing, side: side)
+            card(outgoing, side: length)
+                .scaleEffect(scale)
                 .rotationEffect(.degrees(-15 * tilt))
                 .rotation3DEffect(.degrees(-24 * tilt), axis: (x: 0.14, y: 1, z: 0),
                                   perspective: 0.54)
                 .offset(x: -size.width * 0.16 * spread, y: -length * 0.10 * spread)
                 .opacity(1 - smooth((amount - 0.52) / 0.43))
-            card(incoming, side: side)
+            card(incoming, side: length)
+                .scaleEffect(scale)
                 .rotationEffect(.degrees(17 * tilt))
                 .rotation3DEffect(.degrees(21 * tilt), axis: (x: 0.18, y: 1, z: 0),
                                   perspective: 0.54)
@@ -258,17 +315,27 @@ struct PlayerMixArtwork: View {
             .overlay { cover(incoming, size: size).opacity(progress) }
     }
 
-    private func card(_ image: UIImage, side: CGFloat) -> some View {
+    private func card(_ image: UIImage?, side: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: 19)
         return cover(image, size: CGSize(width: side, height: side))
             .clipShape(shape)
             .overlay { shape.strokeBorder(.white.opacity(0.18), lineWidth: 0.75) }
     }
 
-    private func cover(_ image: UIImage, size: CGSize) -> some View {
-        Image(uiImage: image)
-            .resizable()
-            .scaledToFill()
+    private func cover(_ image: UIImage?, size: CGSize) -> some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    LinearGradient(colors: [.indigo.opacity(0.45), PlayerStageBackdrop.base],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "music.note")
+                        .font(.system(size: 48, weight: .light))
+                        .foregroundStyle(.white.opacity(0.60))
+                }
+            }
+        }
             .frame(width: size.width, height: size.height)
             .clipped()
     }
