@@ -73,14 +73,12 @@ struct ContentView: View {
     @AppStorage("muuzy.spotdl.address") private var managerAddress = ""
     @State private var managerStatus: ManagerConnectionStatus = .checking
     @AppStorage("muuzy.era") private var era: Era = .eighties
-    @AppStorage("muuzy.year") private var storedYear = 0
     @AppStorage("muuzy.theme") private var themeOverride = 0
     @AppStorage("muuzy.accent") private var accentName = "Era"
     @AppStorage("muuzy.playerStage") private var playerStage: PlayerStage = .cover
     @AppStorage("muuzy.mixArtworkEffect") private var mixArtworkEffect: MixArtworkEffect = .rotation
     @AppStorage("muuzy.shuffleMixArtwork") private var shuffleMixArtwork = false
     @State private var page: Page = .home
-    @State private var showingTimeMachine = false
     @State private var showingPlayer = false
     @State private var showingLyrics = false
     @State private var showingQueue = false
@@ -89,6 +87,8 @@ struct ContentView: View {
     @State private var editingLyrics: LocalSong?
     @State private var showingDownloadBrowser = false
     @State private var stageArtwork: UIImage?
+    @State private var coverTint: Color?
+    private var playbackTint: Color { coverTint ?? accent }
     @State private var mixCoverCache: [ArtworkLookup: UIImage] = [:]
     @State private var shuffledMixEffect: MixArtworkEffect = .rotation
     @State private var previousStageArtwork: UIImage?
@@ -104,8 +104,9 @@ struct ContentView: View {
     @State private var showingStagePicker = false
     @State private var showingMixEffectPicker = false
     @State private var showingEraSettings = false
+    @State private var showingChangelog = false
+    @State private var showingSoundSettings = false
     @State private var importing = false
-    @State private var showingMixes = false
     @State private var libraryPath: [UUID] = []
     @State private var editingLibraryPlaylist = false
     @State private var seeking = false
@@ -131,7 +132,6 @@ struct ContentView: View {
     private var activeGlassTint: Color {
         accent.opacity(isDark ? 0.35 : 0.28)
     }
-    private var year: Int? { era.years.contains(storedYear) ? storedYear : nil }
     @MainActor private func watchManager(_ server: SpotDLConnection) async {
         managerStatus = .checking
         while !Task.isCancelled {
@@ -187,6 +187,7 @@ struct ContentView: View {
             seeking = false
             showingLyrics = false
             stageArtwork = nil
+            coverTint = nil
             previousStageArtwork = nil
             mixCoverCache.removeAll()
         }) {
@@ -199,11 +200,8 @@ struct ContentView: View {
         .sheet(isPresented: $showingSongManagement) { ManageSongsView(audio: audio) }
         .sheet(isPresented: $showingSpotDL) { SpotDLView(audio: audio, managerStatus: $managerStatus) }
         .sheet(isPresented: $showingEraSettings) { eraSettings }
-        .sheet(isPresented: $showingMixes) {
-            PlaylistMixView(store: mixStore, audio: audio) {
-                showingMixes = false
-            }
-        }
+        .sheet(isPresented: $showingChangelog) { changelog }
+        .sheet(isPresented: $showingSoundSettings) { soundSettings }
         .sheet(isPresented: $showingDownloads, onDismiss: { downloadedSongQuery = "" }) {
             downloadedSongs
         }
@@ -292,7 +290,7 @@ struct ContentView: View {
         .matchedTransitionSource(id: tab, in: playerTransition) {
             $0.clipShape(RoundedRectangle(cornerRadius: 26))
         }
-        .simultaneousGesture(
+        .highPriorityGesture(
             DragGesture(minimumDistance: 12).onEnded(handlePillSwipe)
         )
         .accessibilityActions {
@@ -324,7 +322,6 @@ struct ContentView: View {
                     .padding(.vertical, 16)
                     .frame(maxWidth: .infinity)
                 }
-                .id(item == .home && showingTimeMachine ? "Time Machine" : item.rawValue)
                 .scrollDismissesKeyboard(.interactively)
             }
         }
@@ -339,12 +336,14 @@ struct ContentView: View {
     private func handlePillSwipe(_ drag: DragGesture.Value) {
         let x = drag.translation.width
         let y = drag.translation.height
-        if y < -12, -y > abs(x),
-           y <= -28 || drag.predictedEndTranslation.height <= -42 {
+        if abs(x) >= abs(y) {
+            if audio.selected != nil,
+               abs(x) >= 34 || (abs(x) > 16 && abs(drag.predictedEndTranslation.width) >= 64) {
+                audio.step(by: x < 0 ? 1 : -1, restartCurrent: false)
+            }
+        } else if y < -12, -y > abs(x) * 1.25,
+                  y <= -28 || drag.predictedEndTranslation.height <= -42 {
             showingPlayer = true
-        } else if audio.selected != nil, abs(x) > abs(y) * 1.15,
-                  abs(x) >= 34 || (abs(x) > 16 && abs(drag.predictedEndTranslation.width) >= 64) {
-            audio.step(by: x < 0 ? 1 : -1, restartCurrent: false)
         }
     }
 
@@ -374,54 +373,33 @@ struct ContentView: View {
 
     private var home: some View {
         Group {
-            if showingTimeMachine {
-                Button {
-                    showingTimeMachine = false
-                } label: {
-                    Label("Home", systemImage: "chevron.left")
-                        .font(.subheadline.weight(.bold))
-                }
-                .buttonStyle(PlayerGlassButtonStyle())
-                timeMachine
-            } else {
-                HStack(spacing: 10) {
-                    discoveryShortcut("Time Machine", symbol: "clock.arrow.circlepath", color: lavender) {
-                        showingTimeMachine = true
-                    }
-                    discoveryShortcut("Playlist Mix", symbol: "waveform.path", color: pink) {
-                        showingMixes = true
-                    }
-                }
-                .pairedGlass(spacing: 8)
+        if !audio.offlineMode {
+            SpotifyFeatures()
+            OpenCatalogView(audio: audio, query: "", popularPreview: true)
+        }
 
-                if !audio.offlineMode {
-                    SpotifyFeatures()
-                    OpenCatalogView(audio: audio, query: "", popularPreview: true)
-                }
-
-                if !audio.availableRecents.isEmpty {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Text("Recently played")
-                            .font(.system(.title2, design: .rounded, weight: .black))
-                            .accessibilityAddTraits(.isHeader)
-                        ForEach(audio.availableRecents.prefix(5)) { track in
-                            Button {
-                                audio.playRecent(track)
-                            } label: {
-                                songRow(track.title, detail: track.artist, icon: "play.fill",
-                                        artwork: audio.songForRecentArtwork(track))
-                            }
-                            .buttonStyle(.plain)
-                        }
+        if !audio.availableRecents.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Recently played")
+                    .font(.system(.title2, design: .rounded, weight: .black))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(audio.availableRecents.prefix(5)) { track in
+                    Button {
+                        audio.playRecent(track)
+                    } label: {
+                        songRow(track.title, detail: track.artist, icon: "play.fill",
+                                artwork: audio.songForRecentArtwork(track))
                     }
+                    .buttonStyle(.plain)
                 }
-
-                Button("Explore more music", systemImage: "magnifyingglass") {
-                    searchQuery = ""
-                    page = .search
-                }
-                .buttonStyle(PlayerGlassButtonStyle())
             }
+        }
+
+        Button("Explore more music", systemImage: "magnifyingglass") {
+            searchQuery = ""
+            page = .search
+        }
+        .buttonStyle(PlayerGlassButtonStyle())
         }
     }
 
@@ -472,7 +450,7 @@ struct ContentView: View {
                         Image(systemName: "chevron.down")
                             .font(.subheadline.weight(.bold))
                             .frame(width: 44, height: 44)
-                            .playerGlass(cornerRadius: 22, interactive: true)
+                            .playerGlass(cornerRadius: 22, interactive: true, tint: playbackTint.opacity(0.16))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Close Now Playing")
@@ -481,7 +459,7 @@ struct ContentView: View {
 
                     PlayerRoutePicker()
                         .frame(width: 44, height: 44)
-                        .playerGlass(cornerRadius: 22, interactive: true)
+                        .playerGlass(cornerRadius: 22, interactive: true, tint: playbackTint.opacity(0.16))
                         .accessibilityLabel("AirPlay")
                 }
             }
@@ -498,7 +476,7 @@ struct ContentView: View {
                 if showingLyrics, let song {
                     VStack(spacing: 5) {
                         Button("Edit Lyrics", systemImage: "square.and.pencil") { editingLyrics = song }
-                            .buttonStyle(PlayerGlassButtonStyle())
+                            .buttonStyle(PlayerGlassButtonStyle(tint: playbackTint.opacity(0.16)))
                         LyricsView(audio: audio, playhead: audio.playhead, lyrics: playerLyrics, song: song, tint: accent)
                             .id(song.id)
                             .frame(maxWidth: 560, maxHeight: .infinity)
@@ -508,7 +486,7 @@ struct ContentView: View {
 
                         transportControls
                             .padding(.horizontal, 22)
-                            .padding(.bottom, playerFooterHeight)
+                            .padding(.bottom, playerFooterHeight + 24)
                     }
                     .transition(.opacity.combined(with: .offset(y: 13)))
                     .zIndex(1)
@@ -550,7 +528,7 @@ struct ContentView: View {
                         .font(.subheadline.weight(.semibold))
                         .frame(width: 44, height: 44)
                         .playerGlass(cornerRadius: 22, interactive: true,
-                                     tint: audio.repeatMode == .off ? nil : activeGlassTint)
+                                     tint: playbackTint.opacity(audio.repeatMode == .off ? 0.13 : 0.40))
                 }
                 .accessibilityLabel("Repeat")
                 .accessibilityValue(audio.repeatMode.rawValue)
@@ -562,11 +540,11 @@ struct ContentView: View {
                           systemImage: showingLyrics ? "music.note" : "quote.bubble")
                         .contentTransition(.opacity)
                 }
-                .buttonStyle(PlayerGlassButtonStyle(tint: showingLyrics ? activeGlassTint : nil))
+                .buttonStyle(PlayerGlassButtonStyle(tint: playbackTint.opacity(showingLyrics ? 0.40 : 0.15)))
                 .disabled(audio.selected == nil)
 
                 Button("Queue", systemImage: "list.bullet") { showingQueue = true }
-                    .buttonStyle(PlayerGlassButtonStyle())
+                    .buttonStyle(PlayerGlassButtonStyle(tint: playbackTint.opacity(0.16)))
             }
             .pairedGlass(spacing: 6)
             .padding(.horizontal, 14)
@@ -581,6 +559,9 @@ struct ContentView: View {
         .background {
             PlayerStageBackdrop(stage: playerStage, artwork: slidingArtwork,
                                 blurFullBleed: showingLyrics && song != nil, mixArtwork: mixingArtwork)
+        }
+        .playerBackSwipe {
+            if showingLyrics { setShowingLyrics(false) } else { showingPlayer = false }
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showingQueue) {
@@ -606,6 +587,8 @@ struct ContentView: View {
             guard let nextSong, let nextLookup, mixCoverCache[nextLookup] == nil,
                   let data = await AlbumArtwork.shared.data(for: nextSong, online: online),
                   !Task.isCancelled, let image = PlayerStageBackdrop.thumbnail(from: data) else { return }
+            if playerStage != .cover { _ = PlayerStageBackdrop.blurredMixCover(image) }
+            _ = PlayerStageBackdrop.playbackTint(from: image)
             if mixCoverCache.count >= 3, let discard = mixCoverCache.keys.first(where: { $0 != artworkRequest.lookup }) {
                 mixCoverCache.removeValue(forKey: discard)
             }
@@ -617,8 +600,11 @@ struct ContentView: View {
                 incoming = PlayerStageBackdrop.thumbnail(from: data)
             }
             guard !Task.isCancelled else { return }
+            if playerStage != .cover, let incoming { _ = PlayerStageBackdrop.blurredMixCover(incoming) }
+            let tint = incoming.flatMap { PlayerStageBackdrop.playbackTint(from: $0) }
             if let song, audio.mixArtworkHandoff == song.id {
                 stageArtwork = incoming
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.26)) { coverTint = tint }
                 previousStageArtwork = nil
                 artworkStart = artworkPosition - 1
                 displayedTrackStep = artworkRequest.trackStep
@@ -632,6 +618,7 @@ struct ContentView: View {
             withAnimation(animation) {
                 previousStageArtwork = stageArtwork
                 stageArtwork = incoming
+                coverTint = tint
                 artworkPosition = destination
             } completion: {
                 if artworkPosition == destination { previousStageArtwork = nil }
@@ -693,7 +680,7 @@ struct ContentView: View {
             }
             if let song = audio.selected {
                 PlayerLyricPreview(audio: audio, playhead: audio.playhead, phase: playerLyrics.phase(for: song),
-                                   tint: .white.opacity(0.06)) {
+                                   tint: playbackTint.opacity(0.13)) {
                     setShowingLyrics(true)
                 }
             }
@@ -747,7 +734,7 @@ struct ContentView: View {
                         .font(.system(size: control == .playback ? 27 : 21, weight: .semibold))
                         .frame(width: control == .playback ? 68 : 51,
                                height: control == .playback ? 68 : 51)
-                        .playerGlassCircle(tint: control == .playback ? .white.opacity(0.22) : .white.opacity(0.08))
+                        .playerGlassCircle(tint: playbackTint.opacity(control == .playback ? 0.42 : 0.19))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(control.label(playing: audio.isPlaying))
@@ -837,7 +824,7 @@ struct ContentView: View {
                 Text(theme.name)
                     .font(.system(.title2, design: .rounded, weight: .black))
                 Spacer(minLength: 0)
-                Text(theme == era ? (year.map { String($0) } ?? era.decade) : theme.decade)
+                Text(theme.decade)
                     .font(.system(.caption, design: .monospaced, weight: .bold))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
@@ -900,57 +887,6 @@ struct ContentView: View {
             CassetteSpindle(playhead: audio.playhead, ink: ink)
         }
         .frame(width: 52, height: 52)
-    }
-
-    private var timeMachine: some View {
-        let tracks = EraTrack.picks.filter { track in
-            year.map { track.year == $0 } ?? era.years.contains(track.year)
-        }
-        return Group {
-            TimeMachineScene(yearLabel: year.map { String($0) } ?? era.decade, track: tracks.first,
-                             onSelect: searchForEraTrack)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack {
-                    ForEach(Era.allCases) { entry in
-                        Button {
-                            era = entry
-                            storedYear = 0
-                            themeOverride = 0
-                        } label: {
-                            Text(entry.decade)
-                                .font(.system(.subheadline, design: .rounded, weight: .bold))
-                                .padding(.horizontal, 13)
-                                .frame(minHeight: 44)
-                                .playerGlass(cornerRadius: 22, interactive: true,
-                                             tint: era == entry ? entry.accent.opacity(0.33) : nil)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(era == entry ? .isSelected : [])
-                    }
-                }
-                .pairedGlass(spacing: 7)
-                .padding(.vertical, 2)
-            }
-            Picker("Year", selection: Binding(
-                get: { year ?? 0 },
-                set: { storedYear = $0; themeOverride = 0 }
-            )) {
-                Text("Whole decade").tag(0)
-                ForEach(Array(era.years), id: \.self) { year in
-                    Text(String(year)).tag(year)
-                }
-            }
-            if tracks.count > 1 {
-                Text(year.map { "More from \($0)" } ?? "More from the \(era.decade)")
-                    .font(.system(.title2, design: .rounded, weight: .black))
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(tracks.dropFirst(), content: eraTrackRow)
-            } else if tracks.isEmpty {
-                Text("No curated picks for this year yet. Try the whole decade to see more.")
-                    .foregroundStyle(.secondary)
-            }
-        }
     }
 
     private var library: some View {
@@ -1124,14 +1060,21 @@ struct ContentView: View {
 
     private var profile: some View {
         Group {
-            Text("Profile and Settings")
+            Text("Settings")
                 .font(.title2.bold())
                 .accessibilityAddTraits(.isHeader)
-            Toggle(isOn: $audio.offlineMode) {
-                Label("Offline Mode", systemImage: "arrow.down.circle")
+            settingsGroup("Library & Downloads") {
+                Toggle(isOn: $audio.offlineMode) {
+                    Label("Offline Mode", systemImage: "arrow.down.circle")
+                }
+                .padding(15)
+                .playerGlass(cornerRadius: 22)
+                Button("Manage Songs", systemImage: "music.note.list") { showingSongManagement = true }
+                    .buttonStyle(PlayerGlassButtonStyle())
+                Button("Offline Downloader V2", systemImage: "arrow.down.circle") { showingSpotDL = true }
+                    .buttonStyle(PlayerGlassButtonStyle())
             }
-            .padding(15)
-            .playerGlass(cornerRadius: 22)
+            settingsGroup("Player & Appearance") {
             Button {
                 showingStagePicker = true
             } label: {
@@ -1172,12 +1115,103 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .accessibilityValue(shuffleMixArtwork ? "Shuffle" : mixArtworkEffect.title)
-            Button("Manage Songs", systemImage: "music.note.list") { showingSongManagement = true }
+            Button("Era Appearance", systemImage: "paintpalette") { showingEraSettings = true }
                 .buttonStyle(PlayerGlassButtonStyle())
-            Button("Offline Downloader V2", systemImage: "arrow.down.circle") { showingSpotDL = true }
-                .buttonStyle(PlayerGlassButtonStyle())
-            Button("Era appearance", systemImage: "paintpalette") { showingEraSettings = true }
-                .buttonStyle(PlayerGlassButtonStyle())
+            }
+            settingsGroup("Sound") {
+                Button("Sound Profiles & EQ", systemImage: "slider.vertical.3") { showingSoundSettings = true }
+                    .buttonStyle(PlayerGlassButtonStyle())
+            }
+            settingsGroup("About Muuzy") {
+                Button("Changelog", systemImage: "list.bullet.rectangle") { showingChangelog = true }
+                    .buttonStyle(PlayerGlassButtonStyle())
+            }
+        }
+    }
+
+    private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            content()
+        }
+    }
+
+    private var soundSettings: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("Equalizer", isOn: $audio.soundEQEnabled)
+                    Menu {
+                        ForEach(SoundProfile.allCases) { profile in
+                            Button(profile.rawValue) { audio.setSoundProfile(profile) }
+                        }
+                    } label: {
+                        LabeledContent("Sound Profile",
+                                       value: SoundProfile.allCases.first { $0.gains == audio.soundGains }?.rawValue ?? "Custom")
+                    }
+                    .disabled(!audio.soundEQEnabled)
+                } footer: {
+                    Text("Applies to downloaded and imported songs, including playlist mixes.")
+                }
+
+                Section("Equalizer Bands") {
+                    ForEach(SoundProfile.bands.indices, id: \.self) { index in
+                        let label = SoundProfile.bands[index].label
+                        let gain = audio.soundGains[index]
+                        VStack(alignment: .leading, spacing: 5) {
+                            LabeledContent(label, value: "\(gain.formatted(.number.sign(strategy: .always()))) dB")
+                            Slider(value: Binding(
+                                get: { audio.soundGains[index] },
+                                set: { audio.setSoundGain($0, band: index) }
+                            ), in: -9...9, step: 1)
+                            .accessibilityLabel(label)
+                            .accessibilityValue("\(Int(gain)) decibels")
+                        }
+                    }
+                    Button("Reset to Flat") { audio.setSoundProfile(.flat) }
+                }
+                .disabled(!audio.soundEQEnabled)
+            }
+            .glassListBackground()
+            .navigationTitle("Sound Profiles & EQ")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showingSoundSettings = false }
+                }
+            }
+        }
+    }
+
+    private var changelog: some View {
+        NavigationStack {
+            List {
+                Section("Player") {
+                    Text("Sound Profiles & EQ adds presets and five adjustable bands for local playback.")
+                    Text("Swipe the Now Playing pill left or right to change tracks. Swipe up to expand it.")
+                    Text("Full-screen controls use colors from the current cover art.")
+                    Text("Mix artwork transitions reuse blurred backdrops to reduce rendering work.")
+                }
+                Section("Library & Queue") {
+                    Text("Home focuses on discovery and recent listening. Playlist Mix lives in Library.")
+                    Text("Playlist controls have progressive blur and a back gesture.")
+                    Text("Open Mix This Playlist from a playlist’s waveform menu. Opening a transition editor pauses playback.")
+                    Text("The playback queue shows song artwork.")
+                }
+                Section("Lyrics & Settings") {
+                    Text("Mini-lyrics animate between lines, and full-screen Lyrics has higher transport controls.")
+                    Text("Settings are grouped by feature and include this changelog.")
+                }
+            }
+            .glassListBackground()
+            .navigationTitle("Changelog")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showingChangelog = false }
+                }
+            }
         }
     }
 
@@ -1246,21 +1280,6 @@ struct ContentView: View {
         .buttonStyle(.plain)
     }
 
-    private func searchForEraTrack(_ track: EraTrack) {
-        searchQuery = "\(track.title) \(track.artist)"
-        page = .search
-    }
-
-    private func eraTrackRow(_ track: EraTrack) -> some View {
-        Button {
-            searchForEraTrack(track)
-        } label: {
-            songRow(track.title, detail: "\(track.artist) · \(track.year)", icon: "magnifyingglass")
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Searches for the track in Muuzy")
-    }
-
     private func songRow(_ title: String, detail: String, icon: String, artwork: LocalSong? = nil) -> some View {
         HStack(spacing: 12) {
             Group {
@@ -1298,7 +1317,7 @@ struct ContentView: View {
             List {
                 Section("Appearance") {
                     Picker("Player theme", selection: $themeOverride) {
-                        Text("Follow Time Machine").tag(0)
+                        Text("Default (\(era.decade))").tag(0)
                         ForEach(Era.allCases) { era in
                             Text(era.name).tag(era.rawValue)
                         }

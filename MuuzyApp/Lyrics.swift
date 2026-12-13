@@ -142,17 +142,29 @@ struct LyricsClient {
         let lyrics: String?
     }
 
+    private struct CachedLyrics: Codable {
+        let title: String
+        let artist: String
+        let lyrics: SongLyrics
+    }
+
     func lyrics(for song: LocalSong, duration: TimeInterval, allowNetwork: Bool = true) async throws -> SongLyrics? {
         if let edited = LocalLyricFiles.load(for: song) { return edited }
         let cache = song.url.deletingLastPathComponent().appending(component: "Lyrics.json")
         let shouldCache = song.url.isFileURL && (song.browserDownloadID != nil || song.catalogTrack != nil)
-        if shouldCache, let data = try? Data(contentsOf: cache),
-           let lyrics = try? JSONDecoder().decode(SongLyrics.self, from: data) {
-            return lyrics
+        if shouldCache, let data = try? Data(contentsOf: cache) {
+            let decoder = JSONDecoder()
+            if let cached = try? decoder.decode(CachedLyrics.self, from: data) {
+                if cached.title == song.title, cached.artist == song.artist { return cached.lyrics }
+            } else if !song.hasEditedDetails, let legacy = try? decoder.decode(SongLyrics.self, from: data) {
+                return legacy
+            }
         }
         guard allowNetwork else { return nil }
         let lyrics = try await fetchLyrics(for: song, duration: duration)
-        if shouldCache, duration > 0, let lyrics, let data = try? JSONEncoder().encode(lyrics) {
+        try Task.checkCancellation()
+        if shouldCache, duration > 0, let lyrics,
+           let data = try? JSONEncoder().encode(CachedLyrics(title: song.title, artist: song.artist, lyrics: lyrics)) {
             try? data.write(to: cache, options: .atomic)
         }
         return lyrics

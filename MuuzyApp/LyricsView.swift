@@ -18,6 +18,8 @@ final class PlayerLyrics: ObservableObject {
     @Published private var phase: Phase = .loading
     @Published private(set) var attempt = 0
     private var lookup: Lookup?
+    private var completedLookup: Lookup?
+    private var requestID: UUID?
 
     func phase(for song: LocalSong) -> Phase {
         lookup?.songID == song.id ? phase : .loading
@@ -26,16 +28,20 @@ final class PlayerLyrics: ObservableObject {
     func retry() { attempt += 1 }
 
     func load(_ key: Lookup, song: LocalSong?, duration: TimeInterval) async {
-        guard lookup != key, let song, song.id == key.songID else { return }
+        guard completedLookup != key, let song, song.id == key.songID else { return }
+        let request = UUID()
+        requestID = request
+        completedLookup = nil
         lookup = key
         phase = .loading
         do {
             let lyrics = try await LyricsClient().lyrics(for: song, duration: duration, allowNetwork: key.allowNetwork)
             try Task.checkCancellation()
-            guard lookup == key else { return }
+            guard requestID == request else { return }
+            completedLookup = key
             phase = lyrics.map { .available($0) } ?? .unavailable
         } catch {
-            guard lookup == key else { return }
+            guard requestID == request else { return }
             if Task.isCancelled { lookup = nil }
             else { phase = .failed }
         }
@@ -402,7 +408,7 @@ private struct MiniLyricAnimation: View {
                     previous = nil
                     return
                 }
-                withAnimation(.easeInOut(duration: 0.30)) {
+                withAnimation(.smooth(duration: 0.37, extraBounce: 0)) {
                     previous = displayed
                     self.displayed = incoming
                     start = position
@@ -427,9 +433,12 @@ private struct MiniLyricSlide: View, Animatable {
     var body: some View {
         let progress = min(1, max(0, position - start))
         let incoming = previous == nil || progress >= 0.5
-        let visibility = previous == nil ? 1 : abs(2 * progress - 1)
+        let travel = previous == nil ? 1 : abs(2 * progress - 1)
+        let visibility = travel * travel * (3 - 2 * travel)
         MiniLyricSlots(lines: incoming ? current : previous ?? current, time: time)
-            .offset(y: incoming ? 7 * (1 - visibility) : -7 * (1 - visibility))
+            .scaleEffect(0.96 + 0.04 * travel, anchor: .center)
+            .blur(radius: 2.4 * (1 - travel))
+            .offset(y: incoming ? 10 * (1 - travel) : -10 * (1 - travel))
             .opacity(visibility)
             .clipped()
     }

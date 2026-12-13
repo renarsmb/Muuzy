@@ -3,38 +3,6 @@ import Combine
 import PhotosUI
 import SwiftUI
 
-struct PlaylistMixView: View {
-    @ObservedObject var store: PlaylistMixStore
-    @ObservedObject var audio: AudioLibrary
-    var onPlay: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var path: [UUID] = []
-
-    var body: some View {
-        NavigationStack(path: $path) {
-            ScrollView {
-                PlaylistMixGrid(store: store, audio: audio) { path.append($0) }
-                    .frame(maxWidth: 620)
-                    .padding(16)
-                    .frame(maxWidth: .infinity)
-            }
-            .navigationTitle("Playlist Mix")
-            .navigationDestination(for: UUID.self) { id in
-                if let playlist = store.playlists.first(where: { $0.id == id }) {
-                    PlaylistEditor(playlist: store.binding(for: playlist), audio: audio, onPlay: onPlay) { copy in
-                        store.playlists.append(copy)
-                    }
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-    }
-}
-
 private extension PlaylistMixStore {
     func binding(for playlist: PlaylistMix) -> Binding<PlaylistMix> {
         Binding(
@@ -243,19 +211,21 @@ struct LibraryPlaylistView: View {
                          viewportHeight: viewport.size.height)
                 .coordinateSpace(name: "playlistViewport")
                 .background(alignment: .top) {
-                    artwork(current, songs: songs, viewportHeight: viewport.size.height,
-                            safeTop: viewport.safeAreaInsets.top)
+                    artwork(current, songs: songs, safeTop: viewport.safeAreaInsets.top)
                 }
                 .overlay(alignment: .top) { playlistToolbar }
         }
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
+        .playerBackSwipe {
+            if isEditing { resetDraft() } else { dismiss() }
+        }
         .background {
             PlayerGlassBackdrop(accent: eraAccent)
                 .environment(\.colorScheme, .dark)
                 .ignoresSafeArea()
         }
-        .onChange(of: isEditing, initial: true) { _, editing in onEditingChanged(editing) }
+        .onChange(of: isEditing) { _, editing in onEditingChanged(editing) }
         .onAppear { onEditingChanged(isEditing) }
         .onDisappear { onEditingChanged(false) }
         .task(id: sources) { await loadDurations(sources) }
@@ -343,13 +313,11 @@ struct LibraryPlaylistView: View {
                         .disabled(song == nil)
                     }
                 }
-                .compositingGroup()
                 .visualEffect { content, geometry in
-                    let y = geometry.frame(in: .named("playlistViewport")).minY
-                    return content.layerEffect(ShaderLibrary.muuzyPlaylistBlur(.float(Float(y)),
-                                                                               .float(Float(viewportHeight)), .float(0)),
-                                               maxSampleOffset: CGSize(width: 13, height: 13),
-                                               isEnabled: y < 100 || y + geometry.size.height > viewportHeight - 86)
+                    let y = geometry.frame(in: .named("playlistViewport")).midY
+                    let edge = min(y, viewportHeight - y)
+                    let amount = min(1, max(0, (76 - edge) / 76))
+                    return content.blur(radius: 8 * amount * amount)
                 }
                 .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
                 .listRowSeparator(.hidden)
@@ -464,11 +432,9 @@ struct LibraryPlaylistView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func artwork(_ playlist: PlaylistMix, songs: [String: LocalSong],
-                         viewportHeight: CGFloat, safeTop: CGFloat) -> some View {
+    private func artwork(_ playlist: PlaylistMix, songs: [String: LocalSong], safeTop: CGFloat) -> some View {
         let first = (draft?.entries ?? playlist.entries).lazy.compactMap { songs[$0.songKey] }.first
-        return PlaylistScrollingArtwork(scroll: artworkScroll, heroHeight: heroHeight,
-                                        viewportHeight: viewportHeight, safeTop: safeTop) {
+        return PlaylistScrollingArtwork(scroll: artworkScroll, heroHeight: heroHeight, safeTop: safeTop) {
             PlaylistCoverArt(url: store.coverURL(playlist.coverID), preview: newCover) {
                 if let first {
                     SongArtwork(song: first, online: !audio.offlineMode) { coverPlaceholder }
@@ -494,7 +460,12 @@ struct LibraryPlaylistView: View {
     private func controls(_ playlist: PlaylistMix, hasSongs: Bool) -> some View {
         HStack(spacing: 6) {
             glassControl("Add Songs", symbol: "plus", tint: .cyan.opacity(0.32)) { addingSongs = true }
-            glassControl("Edit Mix", symbol: "waveform.path") { showingMixer = true }
+            Menu {
+                Button("Mix This Playlist", systemImage: "waveform.path") { showingMixer = true }
+            } label: {
+                glassIcon("waveform.path", tint: nil)
+            }
+            .accessibilityLabel("Playlist Mix")
             glassControl("Shuffle", symbol: "shuffle") {
                 var shuffled = playlist
                 shuffled.entries.shuffle()
@@ -656,7 +627,6 @@ private final class PlaylistArtworkScroll: ObservableObject {
 private struct PlaylistScrollingArtwork<Artwork: View>: View {
     @ObservedObject var scroll: PlaylistArtworkScroll
     let heroHeight: CGFloat
-    let viewportHeight: CGFloat
     let safeTop: CGFloat
     @ViewBuilder let cover: () -> Artwork
 
@@ -666,10 +636,24 @@ private struct PlaylistScrollingArtwork<Artwork: View>: View {
             let height = heroHeight + max(0, -scroll.offset) + safeTop
             cover()
                 .frame(height: height)
-                .compositingGroup()
-                .layerEffect(ShaderLibrary.muuzyPlaylistBlur(.float(Float(y)), .float(Float(viewportHeight)),
-                                                             .float(Float(height))),
-                             maxSampleOffset: CGSize(width: 13, height: 13))
+                .overlay {
+                    Rectangle().fill(.regularMaterial)
+                        .mask {
+                            LinearGradient(stops: [
+                                .init(color: .black, location: 0),
+                                .init(color: .clear, location: min(0.35, 92 / height)),
+                                .init(color: .clear, location: max(0.45, 1 - 150 / height)),
+                                .init(color: .black, location: 1)
+                            ], startPoint: .top, endPoint: .bottom)
+                        }
+                }
+                .mask {
+                    VStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 32)
+                    }
+                }
                 .offset(y: y)
                 .allowsHitTesting(false)
         }
@@ -759,6 +743,7 @@ private struct PlaylistEditor: View {
                 }
                 ForEach(transitions) { selection in
                     Button {
+                        audio.pausePlayback()
                         editing = selection
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {

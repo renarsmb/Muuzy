@@ -1,3 +1,4 @@
+import CoreImage
 import ImageIO
 import SwiftUI
 import UIKit
@@ -57,7 +58,7 @@ struct PlayerStageBackdrop: View {
                         }
                     }
                         .frame(width: width, height: panelHeight, alignment: .top)
-                        .blur(radius: immersive && !blurFullBleed && mixArtwork == nil ? 0 : 44, opaque: true)
+                        .blur(radius: mixArtwork != nil || (immersive && !blurFullBleed) ? 0 : 44, opaque: true)
                         .clipped()
                         .overlay { Color.black.opacity(immersive && blurFullBleed ? 0.26 : 0) }
                         .overlay {
@@ -86,6 +87,59 @@ struct PlayerStageBackdrop: View {
               ] as CFDictionary) else { return nil }
         return UIImage(cgImage: image)
     }
+
+    private static let blurCache: NSCache<UIImage, UIImage> = {
+        let cache = NSCache<UIImage, UIImage>()
+        cache.countLimit = 8
+        return cache
+    }()
+    private static let blurContext = CIContext(options: [.cacheIntermediates: false])
+    private static let tintCache: NSCache<UIImage, UIColor> = {
+        let cache = NSCache<UIImage, UIColor>()
+        cache.countLimit = 12
+        return cache
+    }()
+
+    static func playbackTint(from image: UIImage) -> Color? {
+        if let cached = tintCache.object(forKey: image) { return Color(uiColor: cached) }
+        guard let source = image.cgImage else { return nil }
+        let input = CIImage(cgImage: source)
+        let average = input.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: input.extent)])
+        guard let pixel = blurContext.createCGImage(average, from: average.extent) else { return nil }
+        var rgb = [UInt8](repeating: 0, count: 4)
+        let sampled = rgb.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                          bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return true
+        }
+        guard sampled, rgb[3] > 0 else { return nil }
+        let averageColor = UIColor(red: CGFloat(rgb[0]) / CGFloat(rgb[3]), green: CGFloat(rgb[1]) / CGFloat(rgb[3]),
+                                   blue: CGFloat(rgb[2]) / CGFloat(rgb[3]), alpha: 1)
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        guard averageColor.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil) else { return nil }
+        let tint = UIColor(hue: hue, saturation: min(0.78, saturation * 1.35),
+                           brightness: max(0.54, min(0.92, brightness)), alpha: 1)
+        tintCache.setObject(tint, forKey: image)
+        return Color(uiColor: tint)
+    }
+
+    static func blurredMixCover(_ image: UIImage) -> UIImage {
+        if let cached = blurCache.object(forKey: image) { return cached }
+        guard let source = image.cgImage, max(source.width, source.height) > 0 else { return image }
+        let scale = 112.0 / CGFloat(max(source.width, source.height))
+        let reduced = CIImage(cgImage: source).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let blurred = reduced.clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 10])
+            .cropped(to: reduced.extent)
+        guard let result = blurContext.createCGImage(blurred, from: reduced.extent) else { return image }
+        let bitmap = UIImage(cgImage: result)
+        blurCache.setObject(bitmap, forKey: image)
+        return bitmap
+    }
 }
 
 struct PlayerMixArtwork: View {
@@ -98,7 +152,7 @@ struct PlayerMixArtwork: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !playing)) { _ in
+        TimelineView(.animation(paused: !playing)) { _ in
             GeometryReader { geometry in
                 let amount = progress()
                 let movement = smooth(amount)
@@ -116,9 +170,12 @@ struct PlayerMixArtwork: View {
     }
 
     var backdrop: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !playing)) { _ in
+        let fadedOutgoing = PlayerStageBackdrop.blurredMixCover(outgoing)
+        let fadedIncoming = PlayerStageBackdrop.blurredMixCover(incoming)
+        return TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !playing)) { _ in
             GeometryReader { geometry in
-                blend(size: geometry.size, progress: smooth(progress()))
+                cover(fadedOutgoing, size: geometry.size)
+                    .overlay { cover(fadedIncoming, size: geometry.size).opacity(smooth(progress())) }
             }
         }
     }
@@ -190,7 +247,6 @@ struct PlayerMixArtwork: View {
         return cover(image, size: CGSize(width: side, height: side))
             .clipShape(shape)
             .overlay { shape.strokeBorder(.white.opacity(0.18), lineWidth: 0.75) }
-            .shadow(color: .black.opacity(0.28), radius: 11, x: 0, y: 6)
     }
 
     private func cover(_ image: UIImage, size: CGSize) -> some View {

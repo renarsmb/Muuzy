@@ -39,8 +39,60 @@ final class PlaybackPlayhead: ObservableObject {
     @Published fileprivate(set) var time: TimeInterval = 0
 }
 
+enum SoundProfile: String, CaseIterable, Identifiable {
+    case flat = "Flat", bass = "Bass Boost", vocals = "Vocals", bright = "Bright", warm = "Warm", night = "Late Night"
+
+    var id: Self { self }
+    static let bands: [(label: String, frequency: Float)] = [
+        ("80 Hz", 80), ("250 Hz", 250), ("1 kHz", 1_000), ("3 kHz", 3_000), ("8 kHz", 8_000)
+    ]
+
+    var gains: [Float] {
+        switch self {
+        case .flat: [0, 0, 0, 0, 0]
+        case .bass: [6, 3, 0, 0, 0]
+        case .vocals: [-3, -1, 2, 4, 1]
+        case .bright: [0, -1, 0, 3, 5]
+        case .warm: [3, 2, 0, -1, -3]
+        case .night: [-5, -2, 1, 0, -4]
+        }
+    }
+
+    static func restoreGains() -> [Float] {
+        let saved = UserDefaults.standard.array(forKey: "muuzy.eqGains")?.compactMap { ($0 as? NSNumber)?.floatValue }
+        guard let saved, saved.count == bands.count, saved.allSatisfy(\.isFinite) else { return SoundProfile.flat.gains }
+        return saved.map { min(9, max(-9, $0)) }
+    }
+}
+
 @MainActor
 final class AudioLibrary: ObservableObject {
+    @Published var soundEQEnabled = UserDefaults.standard.object(forKey: "muuzy.eqEnabled") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(soundEQEnabled, forKey: "muuzy.eqEnabled")
+            applySoundEQ()
+        }
+    }
+    @Published private(set) var soundGains = SoundProfile.restoreGains() {
+        didSet {
+            UserDefaults.standard.set(soundGains, forKey: "muuzy.eqGains")
+            applySoundEQ()
+        }
+    }
+
+    func setSoundProfile(_ profile: SoundProfile) {
+        soundGains = profile.gains
+    }
+
+    func setSoundGain(_ gain: Float, band: Int) {
+        guard soundGains.indices.contains(band), gain.isFinite else { return }
+        soundGains[band] = min(9, max(-9, gain))
+    }
+
+    private func applySoundEQ() {
+        player?.applySoundEQ(soundGains, enabled: soundEQEnabled)
+        fade?.incoming.applySoundEQ(soundGains, enabled: soundEQEnabled)
+    }
     @Published private(set) var songs: [LocalSong] = []
     @Published private(set) var selected: LocalSong?
     @Published private(set) var trackStep = 0
@@ -653,7 +705,8 @@ final class AudioLibrary: ObservableObject {
     }
 
     private func makePlayer(for song: LocalSong) throws -> MixDeck {
-        let deck = try MixDeck(url: song.url, engine: engine)
+        let deck = try MixDeck(url: song.url, engine: engine, soundFrequencies: SoundProfile.bands.map { $0.frequency })
+        deck.applySoundEQ(soundGains, enabled: soundEQEnabled)
         deck.onFinish = { [weak self] deck in self?.playerDidFinish(deck) }
         return deck
     }

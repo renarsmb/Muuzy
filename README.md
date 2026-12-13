@@ -6,7 +6,7 @@
   <img alt="Muuzy logo" src="./Muuzy-light.png" width="240">
 </picture>
 
-Muuzy is an iPhone music player with customizable controls and themes. Its controls and tab bar use native iOS 26 Liquid Glass. Time Machine takes you through music from the 1970s onward and gives the player a look inspired by each decade.
+Muuzy is an iPhone music player with customizable controls and themes. Its controls and tab bar use native iOS 26 Liquid Glass.
 
 ## Run on iPhone
 
@@ -15,13 +15,12 @@ Open `Muuzy.xcodeproj` in Xcode 26 or later. Select the **Muuzy** scheme and an 
 - In **Library**, use **Import Audio** to add tracks from Files. Muuzy keeps a local copy.
 - In **Search**, browse the free music catalog or look up a local song, artist, release, or genre.
 - In **Profile and Settings → Player Layout**, choose one of the three Now Playing layouts.
-- In **Home → Time Machine**, choose a decade or year. Tap a curated pick to search inside Muuzy.
 
 ## Choose a player layout
 
 Open **Profile and Settings → Player Layout** to choose **Classic Cover**, **Blurred Background**, or **Full-Bleed Artwork**. Muuzy remembers the selected layout.
 
-Tap the Now Playing pill or swipe up on it to open the full player from Home, Library, or Search. Swipe down to dismiss it without interrupting playback. Home shows recent listening, popular releases, and Time Machine.
+Tap the Now Playing pill or swipe up on it to open the full player from Home, Library, or Search. Swipe down to dismiss it without interrupting playback. Home shows recent listening and popular releases.
 
 ## Queue and background playback
 
@@ -31,7 +30,7 @@ Open **Now Playing → Queue** to see what’s coming up, remove a song, turn on
 
 ## Mix a playlist
 
-Open **Library → Playlist Mix**, create a playlist, and add songs from your local library. Use **Edit** to reorder the tracks. Each track pair has its own transition settings.
+Create or open a playlist in **Library**, then select **Mix This Playlist** from its waveform menu. Add songs from your local library. Use **Edit** to reorder the tracks. Each track pair has its own transition settings.
 
 - **Transition Studio** shows both waveforms on a shared timeline. Drag the tail and cue handles or use precise trim sliders. Use a preset, set the overlap in seconds or bars, and preview the handoff before saving it.
 - Shape the blend with volume curves, per-track gain and three-band EQ, and high-pass and low-pass sweeps. Estimated BPM and key are shown when available. Use **Match Tempo**, beat snapping, and **Reorder by Tempo & Key** to refine the timing and track order.
@@ -59,7 +58,7 @@ Open **Edit Lyrics & Timing** from a saved song or Now Playing. Edit timestamps 
 
 ### Offline Downloader V2
 
-Start the [Windows companion](WindowsCompanion/README.md) on your PC. Pair Muuzy using the address and six-digit code. Then search or paste a Spotify link in **Offline Downloader V2**, select the tracks, and download them. Muuzy’s background transfer session queues both the companion’s conversion requests and the resulting audio files. Keep the companion running while transfers finish.
+Start [ME manager](WindowsCompanion/README.md) on your PC and pair it in **Search → Offline Downloader V2**. Paste a Spotify link into ME manager or add files from the PC. Leave ME manager running and open Muuzy to receive ready tracks in **Library → Downloads**. You can also search and start downloads from **Offline Downloader V2** on the iPhone.
 
 ## Build from Windows
 

@@ -34,6 +34,7 @@ final class MixDeck {
     private let node = AVAudioPlayerNode()
     private let speed = AVAudioUnitTimePitch()
     private let filter = AVAudioUnitEQ.mixEqualizer()
+    private let soundEQ: AVAudioUnitEQ?
     private let engine: AVAudioEngine
     private var startFrame: AVAudioFramePosition = 0
     private var scheduled = false
@@ -71,17 +72,32 @@ final class MixDeck {
         }
     }
 
-    init(url: URL, engine: AVAudioEngine) throws {
+    init(url: URL, engine: AVAudioEngine, soundFrequencies: [Float] = []) throws {
         file = try AVAudioFile(forReading: url)
         duration = Double(file.length) / file.processingFormat.sampleRate
         self.engine = engine
 
-        let units: [AVAudioNode] = [node, speed, filter]
+        soundEQ = soundFrequencies.isEmpty ? nil : AVAudioUnitEQ(numberOfBands: soundFrequencies.count)
+        var units: [AVAudioNode] = [node, speed, filter]
+        if let soundEQ {
+            units.append(soundEQ)
+            for (band, frequency) in zip(soundEQ.bands, soundFrequencies) {
+                band.filterType = .parametric
+                band.frequency = min(frequency, Float(file.processingFormat.sampleRate * 0.49))
+                band.bandwidth = 1.15
+                band.bypass = true
+            }
+        }
         for unit in units { engine.attach(unit) }
         let format = file.processingFormat
         engine.connect(node, to: speed, format: format)
         engine.connect(speed, to: filter, format: format)
-        engine.connect(filter, to: engine.mainMixerNode, format: format)
+        if let soundEQ {
+            engine.connect(filter, to: soundEQ, format: format)
+            engine.connect(soundEQ, to: engine.mainMixerNode, format: format)
+        } else {
+            engine.connect(filter, to: engine.mainMixerNode, format: format)
+        }
     }
 
     func play() -> Bool {
@@ -127,9 +143,20 @@ final class MixDeck {
         engine.detach(node)
         engine.detach(speed)
         engine.detach(filter)
+        if let soundEQ { engine.detach(soundEQ) }
     }
 
     func applyMixTone(_ tone: MixTone = MixTone()) {
         filter.applyMixTone(tone)
+    }
+
+    func applySoundEQ(_ gains: [Float], enabled: Bool) {
+        guard let soundEQ else { return }
+        soundEQ.bypass = !enabled || gains.allSatisfy { abs($0) < 0.01 }
+        soundEQ.globalGain = -max(0, gains.max() ?? 0)
+        for (band, gain) in zip(soundEQ.bands, gains) {
+            band.gain = gain
+            band.bypass = abs(gain) < 0.01
+        }
     }
 }

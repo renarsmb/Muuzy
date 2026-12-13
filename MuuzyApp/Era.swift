@@ -40,39 +40,4 @@ enum Era: Int, CaseIterable, Identifiable {
         }
     }
 
-    var years: ClosedRange<Int> {
-        rawValue...min(rawValue + 9, Calendar.current.component(.year, from: .now))
-    }
-}
-
-struct EraTrack: Identifiable {
-    let title: String
-    let artist: String
-    let year: Int
-    var id: String { "\(year)-\(title)" }
-
-    // Curated examples by original release year.
-    static let picks: [Self] = [
-        .init(title: "Bohemian Rhapsody", artist: "Queen", year: 1975),
-        .init(title: "Dreams", artist: "Fleetwood Mac", year: 1977),
-        .init(title: "I Will Survive", artist: "Gloria Gaynor", year: 1978),
-        .init(title: "Billie Jean", artist: "Michael Jackson", year: 1982),
-        .init(title: "Girls Just Want to Have Fun", artist: "Cyndi Lauper", year: 1983),
-        .init(title: "Take On Me", artist: "a-ha", year: 1985),
-        .init(title: "Running Up That Hill", artist: "Kate Bush", year: 1985),
-        .init(title: "Sweet Child O’ Mine", artist: "Guns N’ Roses", year: 1987),
-        .init(title: "Smells Like Teen Spirit", artist: "Nirvana", year: 1991),
-        .init(title: "Waterfalls", artist: "TLC", year: 1995),
-        .init(title: "No Scrubs", artist: "TLC", year: 1999),
-        .init(title: "Hey Ya!", artist: "Outkast", year: 2003),
-        .init(title: "Since U Been Gone", artist: "Kelly Clarkson", year: 2004),
-        .init(title: "Paper Planes", artist: "M.I.A.", year: 2007),
-        .init(title: "Rolling in the Deep", artist: "Adele", year: 2010),
-        .init(title: "Headlines", artist: "Drake", year: 2011),
-        .init(title: "Get Lucky", artist: "Daft Punk", year: 2013),
-        .init(title: "bad guy", artist: "Billie Eilish", year: 2019),
-        .init(title: "good 4 u", artist: "Olivia Rodrigo", year: 2021),
-        .init(title: "As It Was", artist: "Harry Styles", year: 2022),
-        .init(title: "Espresso", artist: "Sabrina Carpenter", year: 2024)
-    ]
 }

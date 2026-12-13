@@ -212,16 +212,12 @@ struct PlaybackQueueView: View {
 
     private func songLabel(_ song: LocalSong) -> some View {
         HStack(spacing: 9) {
-            Group {
-                if let track = song.catalogTrack {
-                    CatalogArtwork(url: track.artworkURL)
-                } else {
-                    Image(systemName: "music.note")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(.primary.opacity(0.12))
-                }
+            SongArtwork(song: song, online: !audio.offlineMode) {
+                Image(systemName: "music.note")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.primary.opacity(0.12))
             }
             .frame(width: 44, height: 44)
             .clipShape(RoundedRectangle(cornerRadius: 8))

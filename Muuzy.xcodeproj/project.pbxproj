@@ -15,7 +15,6 @@
         A00000000000000000000008 /* MixAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000009; };
         A00000000000000000000009 /* PlaylistMixView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000A; };
         A0000000000000000000000A /* MixDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000B; };
-        A0000000000000000000000B /* TimeMachineScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000C; };
         A0000000000000000000000C /* PlayerStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000D; };
         A0000000000000000000000F /* OpenMusicCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000010; };
         A00000000000000000000010 /* OpenCatalogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000011; };
@@ -46,7 +45,6 @@
         B00000000000000000000009 /* MixAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixAnalysis.swift; sourceTree = "<group>"; };
         B0000000000000000000000A /* PlaylistMixView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistMixView.swift; sourceTree = "<group>"; };
         B0000000000000000000000B /* MixDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixDeck.swift; sourceTree = "<group>"; };
-        B0000000000000000000000C /* TimeMachineScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeMachineScene.swift; sourceTree = "<group>"; };
         B0000000000000000000000D /* PlayerStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerStage.swift; sourceTree = "<group>"; };
         B00000000000000000000010 /* OpenMusicCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenMusicCatalog.swift; sourceTree = "<group>"; };
         B00000000000000000000011 /* OpenCatalogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenCatalogView.swift; sourceTree = "<group>"; };
@@ -95,7 +93,6 @@
                 B00000000000000000000011,
                 B00000000000000000000010,
                 B0000000000000000000000D,
-                B0000000000000000000000C,
                 B0000000000000000000000B,
                 B0000000000000000000000A,
                 B00000000000000000000009,
@@ -149,7 +146,7 @@
         E00000000000000000000001 /* Sources */ = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000B, A0000000000000000000000C, A0000000000000000000000F, A00000000000000000000010, A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, A00000000000000000000014, A00000000000000000000015, A00000000000000000000016, A00000000000000000000017, A00000000000000000000018, A00000000000000000000019, A0000000000000000000001A, A0000000000000000000001B, A0000000000000000000001C, A0000000000000000000001D, A0000000000000000000001E, A00000000000000000000004);
+            files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000C, A0000000000000000000000F, A00000000000000000000010, A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, A00000000000000000000014, A00000000000000000000015, A00000000000000000000016, A00000000000000000000017, A00000000000000000000018, A00000000000000000000019, A0000000000000000000001A, A0000000000000000000001B, A0000000000000000000001C, A0000000000000000000001D, A0000000000000000000001E, A00000000000000000000004);
             runOnlyForDeploymentPostprocessing = 0;
         };
 /* End PBXSourcesBuildPhase section */
@@ -199,12 +196,12 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 2;
+                CURRENT_PROJECT_VERSION = 3;
                 GENERATE_INFOPLIST_FILE = YES;
                 INFOPLIST_FILE = MuuzyApp/Info.plist;
                 INFOPLIST_KEY_CFBundleDisplayName = Muuzy;
                 INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-                MARKETING_VERSION = 0.1.1;
+                MARKETING_VERSION = 0.1.2;
                 PRODUCT_BUNDLE_IDENTIFIER = com.renarsmb.Muuzy;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -217,12 +214,12 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 2;
+                CURRENT_PROJECT_VERSION = 3;
                 GENERATE_INFOPLIST_FILE = YES;
                 INFOPLIST_FILE = MuuzyApp/Info.plist;
                 INFOPLIST_KEY_CFBundleDisplayName = Muuzy;
                 INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-                MARKETING_VERSION = 0.1.1;
+                MARKETING_VERSION = 0.1.2;
                 PRODUCT_BUNDLE_IDENTIFIER = com.renarsmb.Muuzy;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

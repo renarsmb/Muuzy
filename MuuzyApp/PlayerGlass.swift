@@ -1,6 +1,23 @@
 import SwiftUI
 
 extension View {
+    func playerBackSwipe(_ action: @escaping () -> Void) -> some View {
+        overlay(alignment: .leading) {
+            Color.clear
+                .frame(width: 18)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 14).onEnded { drag in
+                    let translation = drag.translation
+                    if translation.width > abs(translation.height) * 1.4,
+                       translation.width >= 55 ||
+                       (translation.width >= 24 && drag.predictedEndTranslation.width >= 100) {
+                        action()
+                    }
+                })
+                .accessibilityHidden(true)
+        }
+    }
+
     func playerGlass(cornerRadius: CGFloat, interactive: Bool = false, tint: Color? = nil) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let glass = tint.map { Glass.regular.tint($0) } ?? .regular

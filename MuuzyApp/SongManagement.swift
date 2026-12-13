@@ -184,6 +184,7 @@ struct LyricsTimingEditor: View {
     @State private var changed = false
     @State private var importing = false
     @State private var wordEditorLine: Row.ID?
+    @State private var startAtFirstWord = false
     @State private var enteringText = false
     @State private var pastedText = ""
     @State private var message: String?
@@ -233,6 +234,7 @@ struct LyricsTimingEditor: View {
                         Button("Word Timing", systemImage: "waveform") {
                             editingText = false
                             current = row.id
+                            startAtFirstWord = false
                             wordEditorLine = row.id
                         }
                         .buttonStyle(.borderless)
@@ -329,7 +331,15 @@ struct LyricsTimingEditor: View {
                         rows[index] = updated
                         changed = true
                     }
-                ))
+                ), startAtFirstWord: startAtFirstWord, nextLine: {
+                    guard let position = rows.firstIndex(where: { $0.id == id }),
+                          let next = rows.dropFirst(position + 1).first(where: { !$0.words.isEmpty }) else { return false }
+                    current = next.id
+                    startAtFirstWord = true
+                    wordEditorLine = next.id
+                    return true
+                })
+                .id(id)
             }
         }
         .sheet(isPresented: $enteringText) {
@@ -372,6 +382,7 @@ struct LyricsTimingEditor: View {
 
         Button("Words", systemImage: "waveform") {
             editingText = false
+            startAtFirstWord = false
             wordEditorLine = current
         }
         .buttonStyle(PlayerGlassButtonStyle())
@@ -483,6 +494,8 @@ private struct LyricWordTimingView: View {
     @ObservedObject var playhead: PlaybackPlayhead
     let song: LocalSong
     @Binding var row: LyricsTimingEditor.Row
+    let startAtFirstWord: Bool
+    let nextLine: () -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -556,9 +569,14 @@ private struct LyricWordTimingView: View {
                             .font(.headline)
                             .lineLimit(1)
                     }
-                    Button("Mark Word", systemImage: "waveform") { markWord() }
-                        .buttonStyle(PlayerGlassButtonStyle(tint: .cyan.opacity(0.23)))
-                        .disabled(!playing || audio.buffering || selectedWord == nil)
+                    HStack {
+                        Button("Mark Word", systemImage: "waveform") { markWord() }
+                            .buttonStyle(PlayerGlassButtonStyle(tint: .cyan.opacity(0.23)))
+                            .disabled(!playing || audio.buffering || selectedWord == nil)
+                        Button("Next", systemImage: "arrow.right") { advanceWord() }
+                            .buttonStyle(PlayerGlassButtonStyle())
+                            .disabled(selectedWord == nil)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(9)
@@ -571,7 +589,8 @@ private struct LyricWordTimingView: View {
             .toolbar { Button("Done") { dismiss() } }
             .onAppear {
                 guard selectedWord == nil, !recordingFinished else { return }
-                selectedWord = row.wordTimes.firstIndex(of: "") ?? row.words.indices.first
+                selectedWord = startAtFirstWord ? row.words.indices.first
+                    : row.wordTimes.firstIndex(of: "") ?? row.words.indices.first
             }
         }
     }
@@ -638,9 +657,19 @@ private struct LyricWordTimingView: View {
               playing, !audio.buffering else { return }
         timestampFocus = nil
         setTime(LyricTimestamp.label(audio.lyricPlaybackTime), at: index)
+        advanceWord()
+    }
+
+    private func advanceWord() {
+        guard let index = selectedWord else { return }
+        timestampFocus = nil
         let next = index + 1
-        selectedWord = row.wordTimes.indices.contains(next) ? next : nil
-        recordingFinished = selectedWord == nil
+        if row.wordTimes.indices.contains(next) {
+            selectedWord = next
+        } else if !nextLine() {
+            selectedWord = nil
+            recordingFinished = true
+        }
     }
 
     private func setTime(_ raw: String, at index: Int) {
