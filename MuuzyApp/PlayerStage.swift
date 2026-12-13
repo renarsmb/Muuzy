@@ -103,26 +103,42 @@ struct PlayerStageBackdrop: View {
     static func playbackTint(from image: UIImage) -> Color? {
         if let cached = tintCache.object(forKey: image) { return Color(uiColor: cached) }
         guard let source = image.cgImage else { return nil }
-        let input = CIImage(cgImage: source)
-        let average = input.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: input.extent)])
-        guard let pixel = blurContext.createCGImage(average, from: average.extent) else { return nil }
-        var rgb = [UInt8](repeating: 0, count: 4)
+        let size = 20
+        var rgb = [UInt8](repeating: 0, count: size * size * 4)
         let sampled = rgb.withUnsafeMutableBytes { bytes in
-            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
-                                          bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+            guard let context = CGContext(data: bytes.baseAddress, width: size, height: size, bitsPerComponent: 8,
+                                          bytesPerRow: size * 4, space: CGColorSpaceCreateDeviceRGB(),
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            context.draw(source, in: CGRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size)))
             return true
         }
-        guard sampled, rgb[3] > 0 else { return nil }
-        let averageColor = UIColor(red: CGFloat(rgb[0]) / CGFloat(rgb[3]), green: CGFloat(rgb[1]) / CGFloat(rgb[3]),
-                                   blue: CGFloat(rgb[2]) / CGFloat(rgb[3]), alpha: 1)
+        guard sampled else { return nil }
+        var sum = SIMD3<Double>.zero
+        var neutralCount = 0
+        var count = 0
+        for i in stride(from: 0, to: rgb.count, by: 4) where rgb[i + 3] >= 128 {
+            let channels = SIMD3(Double(rgb[i]), Double(rgb[i + 1]), Double(rgb[i + 2])) / Double(rgb[i + 3])
+            let spread = max(channels.x, channels.y, channels.z) - min(channels.x, channels.y, channels.z)
+            if spread < 0.095 { neutralCount += 1 }
+            sum += channels
+            count += 1
+        }
+        guard count > 0 else { return nil }
+        let average = sum / Double(count)
+        if neutralCount * 2 >= count {
+            let gray = (average.x * 0.2126 + average.y * 0.7152 + average.z * 0.0722)
+            let tint = UIColor(white: CGFloat(min(0.90, max(0.68, gray))), alpha: 1)
+            tintCache.setObject(tint, forKey: image)
+            return Color(uiColor: tint)
+        }
+        let averageColor = UIColor(red: CGFloat(average.x), green: CGFloat(average.y),
+                                   blue: CGFloat(average.z), alpha: 1)
         var hue: CGFloat = 0
         var saturation: CGFloat = 0
         var brightness: CGFloat = 0
         guard averageColor.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil) else { return nil }
         let tint = UIColor(hue: hue, saturation: min(0.78, saturation * 1.35),
-                           brightness: max(0.54, min(0.92, brightness)), alpha: 1)
+                           brightness: max(0.72, min(0.96, brightness)), alpha: 1)
         tintCache.setObject(tint, forKey: image)
         return Color(uiColor: tint)
     }

@@ -62,6 +62,7 @@ struct ContentView: View {
     ]
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title) private var wordmarkHeight = 39.0
     @StateObject private var audio = AudioLibrary()
@@ -450,16 +451,16 @@ struct ContentView: View {
                         Image(systemName: "chevron.down")
                             .font(.subheadline.weight(.bold))
                             .frame(width: 44, height: 44)
-                            .playerGlass(cornerRadius: 22, interactive: true, tint: playbackTint.opacity(0.16))
+                            .playerGlass(cornerRadius: 22, interactive: true, tint: playbackTint.opacity(0.38))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Close Now Playing")
 
                     Spacer()
 
-                    PlayerRoutePicker()
+                    PlayerRoutePicker(routeTint: playbackTint)
                         .frame(width: 44, height: 44)
-                        .playerGlass(cornerRadius: 22, interactive: true, tint: playbackTint.opacity(0.16))
+                        .playerGlass(cornerRadius: 22, interactive: true, tint: playbackTint.opacity(0.38))
                         .accessibilityLabel("AirPlay")
                 }
             }
@@ -476,7 +477,7 @@ struct ContentView: View {
                 if showingLyrics, let song {
                     VStack(spacing: 5) {
                         Button("Edit Lyrics", systemImage: "square.and.pencil") { editingLyrics = song }
-                            .buttonStyle(PlayerGlassButtonStyle(tint: playbackTint.opacity(0.16)))
+                            .buttonStyle(PlayerGlassButtonStyle(tint: playbackTint.opacity(0.38)))
                         LyricsView(audio: audio, playhead: audio.playhead, lyrics: playerLyrics, song: song, tint: accent)
                             .id(song.id)
                             .frame(maxWidth: 560, maxHeight: .infinity)
@@ -528,7 +529,7 @@ struct ContentView: View {
                         .font(.subheadline.weight(.semibold))
                         .frame(width: 44, height: 44)
                         .playerGlass(cornerRadius: 22, interactive: true,
-                                     tint: playbackTint.opacity(audio.repeatMode == .off ? 0.13 : 0.40))
+                                     tint: playbackTint.opacity(audio.repeatMode == .off ? 0.34 : 0.62))
                 }
                 .accessibilityLabel("Repeat")
                 .accessibilityValue(audio.repeatMode.rawValue)
@@ -540,11 +541,11 @@ struct ContentView: View {
                           systemImage: showingLyrics ? "music.note" : "quote.bubble")
                         .contentTransition(.opacity)
                 }
-                .buttonStyle(PlayerGlassButtonStyle(tint: playbackTint.opacity(showingLyrics ? 0.40 : 0.15)))
+                .buttonStyle(PlayerGlassButtonStyle(tint: playbackTint.opacity(showingLyrics ? 0.60 : 0.36)))
                 .disabled(audio.selected == nil)
 
                 Button("Queue", systemImage: "list.bullet") { showingQueue = true }
-                    .buttonStyle(PlayerGlassButtonStyle(tint: playbackTint.opacity(0.16)))
+                    .buttonStyle(PlayerGlassButtonStyle(tint: playbackTint.opacity(0.38)))
             }
             .pairedGlass(spacing: 6)
             .padding(.horizontal, 14)
@@ -564,6 +565,7 @@ struct ContentView: View {
             if showingLyrics { setShowingLyrics(false) } else { showingPlayer = false }
         }
         .preferredColorScheme(.dark)
+        .tint(playbackTint)
         .sheet(isPresented: $showingQueue) {
             PlaybackQueueView(audio: audio, tint: lavender)
         }
@@ -734,7 +736,7 @@ struct ContentView: View {
                         .font(.system(size: control == .playback ? 27 : 21, weight: .semibold))
                         .frame(width: control == .playback ? 68 : 51,
                                height: control == .playback ? 68 : 51)
-                        .playerGlassCircle(tint: playbackTint.opacity(control == .playback ? 0.42 : 0.19))
+                        .playerGlassCircle(tint: playbackTint.opacity(control == .playback ? 0.62 : 0.38))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(control.label(playing: audio.isPlaying))
@@ -1059,83 +1061,78 @@ struct ContentView: View {
     }
 
     private var profile: some View {
-        Group {
+        let column = dynamicTypeSize.isAccessibilitySize ? GridItem.Size.flexible() : .adaptive(minimum: 150)
+        return VStack(alignment: .leading, spacing: 14) {
             Text("Settings")
                 .font(.title2.bold())
                 .accessibilityAddTraits(.isHeader)
-            settingsGroup("Library & Downloads") {
-                Toggle(isOn: $audio.offlineMode) {
-                    Label("Offline Mode", systemImage: "arrow.down.circle")
-                }
-                .padding(15)
-                .playerGlass(cornerRadius: 22)
-                Button("Manage Songs", systemImage: "music.note.list") { showingSongManagement = true }
-                    .buttonStyle(PlayerGlassButtonStyle())
-                Button("Offline Downloader V2", systemImage: "arrow.down.circle") { showingSpotDL = true }
-                    .buttonStyle(PlayerGlassButtonStyle())
-            }
-            settingsGroup("Player & Appearance") {
-            Button {
-                showingStagePicker = true
-            } label: {
-                HStack {
-                    Label("Player Layout", systemImage: "square.stack")
-                    Spacer()
-                    Text(playerStage.name)
+            LazyVGrid(columns: [GridItem(column, spacing: 12, alignment: .top)], spacing: 12) {
+                settingsCard("Library & Downloads", icon: "tray.full") {
+                    settingsLink("Manage Songs") { showingSongManagement = true }
+                    Divider()
+                    settingsLink("Offline Downloader V2") { showingSpotDL = true }
+                    Divider()
+                    Toggle("Offline Mode", isOn: $audio.offlineMode)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
-                        .accessibilityHidden(true)
-                    Image(systemName: "chevron.right")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                        .tint(accent)
+                        .frame(minHeight: 44)
                 }
-                .padding(15)
-                .playerGlass(cornerRadius: 22, interactive: true)
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(playerStage.name)
-            Button {
-                showingMixEffectPicker = true
-            } label: {
-                HStack {
-                    Label("Mix Artwork Effect", systemImage: "square.on.square")
-                    Spacer()
-                    Text(shuffleMixArtwork ? "Shuffle" : mixArtworkEffect.title)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
-                        .accessibilityHidden(true)
-                    Image(systemName: "chevron.right")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                settingsCard("Player & Appearance", icon: "square.stack") {
+                    settingsLink("Player Layout", detail: playerStage.name) { showingStagePicker = true }
+                    Divider()
+                    settingsLink("Mix Artwork Effect", detail: shuffleMixArtwork ? "Shuffle" : mixArtworkEffect.title) {
+                        showingMixEffectPicker = true
+                    }
+                    Divider()
+                    settingsLink("Era Appearance") { showingEraSettings = true }
                 }
-                .padding(15)
-                .playerGlass(cornerRadius: 22, interactive: true)
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(shuffleMixArtwork ? "Shuffle" : mixArtworkEffect.title)
-            Button("Era Appearance", systemImage: "paintpalette") { showingEraSettings = true }
-                .buttonStyle(PlayerGlassButtonStyle())
-            }
-            settingsGroup("Sound") {
-                Button("Sound Profiles & EQ", systemImage: "slider.vertical.3") { showingSoundSettings = true }
-                    .buttonStyle(PlayerGlassButtonStyle())
-            }
-            settingsGroup("About Muuzy") {
-                Button("Changelog", systemImage: "list.bullet.rectangle") { showingChangelog = true }
-                    .buttonStyle(PlayerGlassButtonStyle())
+                settingsCard("Sound", icon: "waveform") {
+                    settingsLink("Sound Profiles & EQ") { showingSoundSettings = true }
+                }
+                settingsCard("About Muuzy", icon: "info.circle") {
+                    settingsLink("Changelog") { showingChangelog = true }
+                }
             }
         }
     }
 
-    private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+    private func settingsCard<Content: View>(_ title: String, icon: String,
+                                              @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Image(systemName: icon)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(isDark ? accent : ink)
+                .accessibilityHidden(true)
             Text(title)
-                .font(.headline)
+                .font(.subheadline.bold())
                 .accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 4)
             content()
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .playerGlass(cornerRadius: 20)
+    }
+
+    private func settingsLink(_ title: String, detail: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.subheadline)
+                    if let detail {
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var soundSettings: some View {
@@ -1202,7 +1199,7 @@ struct ContentView: View {
                 }
                 Section("Lyrics & Settings") {
                     Text("Mini-lyrics animate between lines, and full-screen Lyrics has higher transport controls.")
-                    Text("Settings are grouped by feature and include this changelog.")
+                    Text("Settings uses a card grid grouped by feature.")
                 }
             }
             .glassListBackground()
@@ -1405,6 +1402,7 @@ private struct CassetteSpindle: View {
 
 
 struct PlayerRoutePicker: UIViewRepresentable {
+    var routeTint: Color? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     func makeUIView(context: Context) -> AVRoutePickerView {
@@ -1414,8 +1412,8 @@ struct PlayerRoutePicker: UIViewRepresentable {
     }
 
     func updateUIView(_ view: AVRoutePickerView, context: Context) {
-        view.tintColor = colorScheme == .dark ? .white : .black
-        view.activeTintColor = .systemPurple
+        view.tintColor = routeTint.map { UIColor($0) } ?? (colorScheme == .dark ? .white : .black)
+        view.activeTintColor = routeTint.map { UIColor($0) } ?? .systemPurple
     }
 }
 
