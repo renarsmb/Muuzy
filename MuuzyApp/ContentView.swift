@@ -1,3 +1,4 @@
+import AppIntents
 import AVKit
 import Foundation
 import SwiftUI
@@ -64,10 +65,10 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title) private var wordmarkHeight = 39.0
-    @StateObject private var audio = AudioLibrary()
+    @StateObject private var audio = AudioLibrary.shared
     @StateObject private var playerLyrics = PlayerLyrics()
     @StateObject private var downloadBrowser = MusicDownloadBrowser()
-    @StateObject private var mixStore = PlaylistMixStore()
+    @StateObject private var mixStore = PlaylistMixStore.shared
     @Namespace private var playerTransition
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("muuzy.spotdl.address") private var managerAddress = ""
@@ -169,6 +170,9 @@ struct ContentView: View {
         }
         .tabBarMinimizeBehavior(.never)
         .tint(isDark ? accent : ink)
+        .onChange(of: mixStore.playlists.map { "\($0.id):\($0.name)" }, initial: true) { _, _ in
+            MuuzyShortcuts.updateAppShortcutParameters()
+        }
         .modifier(DownloadToast(audio: audio, showManagerProgress: managerStatus == .connected))
         .task(id: scenePhase == .active ? managerAddress : nil) {
             guard scenePhase == .active, let server = SpotDLConnection(managerAddress) else { return }
@@ -1109,6 +1113,8 @@ struct ContentView: View {
                         LabeledContent("Mix Artwork Effect", value: shuffleMixArtwork ? "Shuffle" : mixArtworkEffect.title)
                     }
                     Button("Era Appearance", systemImage: "paintpalette") { showingEraSettings = true }
+                    ShortcutsLink(action: {})
+                        .accessibilityLabel("Muuzy Siri Shortcuts")
                 case .sound:
                     Button("Sound Profiles & EQ", systemImage: "slider.vertical.3") { showingSoundSettings = true }
                 case .about:

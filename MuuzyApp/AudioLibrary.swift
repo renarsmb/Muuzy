@@ -67,6 +67,7 @@ enum SoundProfile: String, CaseIterable, Identifiable {
 
 @MainActor
 final class AudioLibrary: ObservableObject {
+    static let shared = AudioLibrary()
     @Published var soundEQEnabled = UserDefaults.standard.object(forKey: "muuzy.eqEnabled") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(soundEQEnabled, forKey: "muuzy.eqEnabled")

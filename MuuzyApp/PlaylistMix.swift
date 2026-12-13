@@ -173,6 +173,7 @@ struct PlaylistMix: Codable, Identifiable {
 }
 
 final class PlaylistMixStore: ObservableObject {
+    @MainActor static let shared = PlaylistMixStore()
     @Published var playlists: [PlaylistMix] {
         didSet {
             if let data = try? JSONEncoder().encode(playlists) {
