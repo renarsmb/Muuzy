@@ -206,14 +206,23 @@ struct LibraryPlaylistView: View {
             return song.title.localizedStandardContains(search) || song.artist.localizedStandardContains(search)
         }
 
-        GeometryReader { viewport in
-            playlistList(current, songs: songs, entries: entries, visible: visible, search: search,
-                         viewportHeight: viewport.size.height)
-                .coordinateSpace(name: "playlistViewport")
-                .background(alignment: .top) {
-                    artwork(current, songs: songs, safeTop: viewport.safeAreaInsets.top)
-                }
-                .overlay(alignment: .top) { playlistToolbar }
+        VStack(spacing: 0) {
+            if isEditing {
+                playlistToolbar
+                    .padding(.bottom, 8)
+                    .zIndex(1)
+            }
+            GeometryReader { viewport in
+                playlistList(current, songs: songs, entries: entries, visible: visible, search: search,
+                             viewportHeight: viewport.size.height)
+                    .coordinateSpace(name: "playlistViewport")
+                    .background(alignment: .top) {
+                        artwork(current, songs: songs, safeTop: viewport.safeAreaInsets.top)
+                    }
+                    .overlay(alignment: .top) {
+                        if !isEditing { playlistToolbar }
+                    }
+            }
         }
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
@@ -247,7 +256,7 @@ struct LibraryPlaylistView: View {
                 if !Task.isCancelled { coverError = "The selected photo couldn’t be loaded." }
             }
         }
-        .alert("Cover Art", isPresented: Binding(
+        .alert("Playlist", isPresented: Binding(
             get: { coverError != nil },
             set: { if !$0 { coverError = nil } }
         )) {
@@ -356,6 +365,7 @@ struct LibraryPlaylistView: View {
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 12)
                         .frame(height: toolbarControlSize)
+                        .contentShape(Capsule())
                         .playerGlass(cornerRadius: toolbarControlSize / 2, interactive: true, tint: .cyan.opacity(0.20))
                 }
                 .buttonStyle(.plain)
@@ -395,7 +405,7 @@ struct LibraryPlaylistView: View {
 
     private func hero(_ playlist: PlaylistMix, songs: [String: LocalSong]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Spacer(minLength: toolbarControlSize + 70)
+            Spacer(minLength: isEditing ? 70 : toolbarControlSize + 70)
             if isEditing {
                 TextField("Playlist name", text: Binding(
                     get: { draft?.name ?? "" },
@@ -591,7 +601,11 @@ struct LibraryPlaylistView: View {
     }
 
     private func saveDraft() {
-        guard var edited = draft, let index = store.playlists.firstIndex(where: { $0.id == edited.id }) else { return }
+        guard var edited = draft else { return }
+        guard let index = store.playlists.firstIndex(where: { $0.id == edited.id }) else {
+            coverError = "This playlist is no longer available."
+            return
+        }
         edited.name = edited.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !edited.name.isEmpty, !loadingCover else { return }
         let oldCover = edited.coverID
