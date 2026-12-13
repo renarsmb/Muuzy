@@ -292,6 +292,9 @@ struct LibraryPlaylistView: View {
                 .moveDisabled(true)
 
             if showingTransitions && !isEditing {
+                mixOptions(playlist)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 if let arrange {
                     ProgressView("Analyzing tempo and key…")
                     Button("Cancel Reorder", role: .cancel) { arrange.cancel() }
@@ -506,30 +509,14 @@ struct LibraryPlaylistView: View {
     private func controls(_ playlist: PlaylistMix, hasSongs: Bool) -> some View {
         HStack(spacing: 6) {
             glassControl("Add Songs", symbol: "plus", tint: .cyan.opacity(0.32)) { addingSongs = true }
-            Menu {
-                Button(showingTransitions ? "Hide Transitions" : "Mix This Playlist", systemImage: "waveform.path") {
-                    showingTransitions.toggle()
-                    query = ""
-                    searching = false
-                    expandedTransition = nil
-                }
-                if showingTransitions {
-                    Button("Make Editable Copy", systemImage: "plus.square.on.square") {
-                        let copy = playlist.editableCopy()
-                        store.playlists.append(copy)
-                        exportMessage = "Saved \(copy.name) in Library."
-                    }
-                    Button("Reorder by Tempo & Key", systemImage: "arrow.up.arrow.down") {
-                        arrangeByTempoAndKey()
-                    }
-                    .disabled(arrange != nil || playlist.entries.count < 3 || !canRender(playlist))
-                    Button("Render to Library", systemImage: "waveform") { renderCopy() }
-                        .disabled(export != nil || !canRender(playlist))
-                }
-            } label: {
-                glassIcon("waveform.path", tint: nil)
+            glassControl(showingTransitions ? "Hide Transitions" : "Mix This Playlist",
+                         symbol: "waveform.path", tint: showingTransitions ? eraAccent.opacity(0.35) : nil) {
+                showingTransitions.toggle()
+                query = ""
+                searching = false
+                expandedTransition = nil
             }
-            .accessibilityLabel("Playlist Mix")
+            .accessibilityAddTraits(showingTransitions ? .isSelected : [])
             glassControl("Shuffle", symbol: "shuffle") {
                 var shuffled = playlist
                 shuffled.entries.shuffle()
@@ -565,6 +552,23 @@ struct LibraryPlaylistView: View {
             .accessibilityLabel(playing ? "Pause Playlist" : "Play Playlist")
             .disabled(!hasSongs)
         }
+    }
+
+    private func mixOptions(_ playlist: PlaylistMix) -> some View {
+        Menu("Mix Options", systemImage: "ellipsis.circle") {
+            Button("Make Editable Copy", systemImage: "plus.square.on.square") {
+                let copy = playlist.editableCopy()
+                store.playlists.append(copy)
+                exportMessage = "Saved \(copy.name) in Library."
+            }
+            Button("Reorder by Tempo & Key", systemImage: "arrow.up.arrow.down") {
+                arrangeByTempoAndKey()
+            }
+            .disabled(arrange != nil || playlist.entries.count < 3 || !canRender(playlist))
+            Button("Render to Library", systemImage: "waveform") { renderCopy() }
+                .disabled(export != nil || !canRender(playlist))
+        }
+        .buttonStyle(PlayerGlassButtonStyle())
     }
 
     private func glassControl(_ name: String, symbol: String, tint: Color? = nil,

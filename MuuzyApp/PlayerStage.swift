@@ -188,8 +188,12 @@ struct PlayerMixArtwork: View {
 
     func backdrop(restoreSharp: Bool) -> some View {
         let fullBleedRipple = restoreSharp && usesFullBleedRipple
-        let fadedOutgoing = fullBleedRipple ? nil : outgoing.map { PlayerStageBackdrop.blurredMixCover($0) }
-        let fadedIncoming = fullBleedRipple ? nil : incoming.map { PlayerStageBackdrop.blurredMixCover($0) }
+        let outgoingTint = restoreSharp && !fullBleedRipple
+            ? outgoing.flatMap { PlayerStageBackdrop.playbackTint(from: $0) } : nil
+        let incomingTint = restoreSharp && !fullBleedRipple
+            ? incoming.flatMap { PlayerStageBackdrop.playbackTint(from: $0) } : nil
+        let fadedOutgoing = restoreSharp ? nil : outgoing.map { PlayerStageBackdrop.blurredMixCover($0) }
+        let fadedIncoming = restoreSharp ? nil : incoming.map { PlayerStageBackdrop.blurredMixCover($0) }
         return animated { amount in
             GeometryReader { geometry in
                 if fullBleedRipple {
@@ -197,9 +201,11 @@ struct PlayerMixArtwork: View {
                         PlayerStageBackdrop.base
                         if let outgoing { backdropImage(outgoing, size: geometry.size) }
                         if let incoming {
-                            backdropImage(incoming, size: geometry.size).opacity(MixArtworkPhase.ease(amount))
+                            backdropImage(incoming, size: geometry.size)
+                                .mask { MixArtworkPhase.rippleMask(size: geometry.size, progress: amount) }
                         } else {
-                            PlayerStageBackdrop.base.opacity(MixArtworkPhase.ease(amount))
+                            PlayerStageBackdrop.base
+                                .mask { MixArtworkPhase.rippleMask(size: geometry.size, progress: amount) }
                         }
                     }
                     .frame(width: geometry.size.width, height: geometry.size.height)
@@ -209,17 +215,19 @@ struct PlayerMixArtwork: View {
                         ),
                         maxSampleOffset: CGSize(width: 14, height: 14)
                     )
+                } else if restoreSharp {
+                    cardBackdrop(size: geometry.size, amount: amount,
+                                 outgoingTint: outgoingTint, incomingTint: incomingTint)
                 } else {
                     blendedBackdrop(size: geometry.size, amount: amount,
-                                    fadedOutgoing: fadedOutgoing, fadedIncoming: fadedIncoming,
-                                    restoreSharp: restoreSharp)
+                                    fadedOutgoing: fadedOutgoing, fadedIncoming: fadedIncoming)
                 }
             }
         }
     }
 
     private func blendedBackdrop(size: CGSize, amount: Double, fadedOutgoing: UIImage?,
-                                 fadedIncoming: UIImage?, restoreSharp: Bool) -> some View {
+                                 fadedIncoming: UIImage?) -> some View {
         ZStack {
             if let fadedOutgoing {
                 backdropImage(fadedOutgoing, size: size)
@@ -229,14 +237,24 @@ struct PlayerMixArtwork: View {
             } else {
                 PlayerStageBackdrop.base.opacity(amount)
             }
-            if restoreSharp {
-                let phase = MixArtworkPhase(amount)
-                if let outgoing {
-                    backdropImage(outgoing, size: size).opacity(1 - phase.enter)
-                }
-                if let incoming {
-                    backdropImage(incoming, size: size).opacity(phase.exit)
-                }
+        }
+    }
+
+    private func cardBackdrop(size: CGSize, amount: Double, outgoingTint: Color?,
+                              incomingTint: Color?) -> some View {
+        let phase = MixArtworkPhase(amount)
+        let outgoingColor = outgoingTint ?? PlayerStageBackdrop.base
+        let incomingColor = incomingTint ?? PlayerStageBackdrop.base
+        return ZStack {
+            LinearGradient(colors: [outgoingColor, incomingColor, PlayerStageBackdrop.base],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            if let outgoing {
+                backdropImage(outgoing, size: size).opacity(1 - phase.enter)
+            }
+            if let incoming {
+                backdropImage(incoming, size: size).opacity(phase.exit)
+            } else {
+                PlayerStageBackdrop.base.opacity(phase.exit)
             }
         }
     }
@@ -266,6 +284,13 @@ private struct MixArtworkPhase {
     static func ease(_ value: Double) -> Double {
         let t = min(1, max(0, value))
         return t * t * (3 - 2 * t)
+    }
+
+    static func rippleMask(size: CGSize, progress: Double) -> some View {
+        let front = hypot(size.width, size.height) * 0.62 * CGFloat(progress)
+        return RadialGradient(colors: [.black, .clear], center: UnitPoint(x: 0.52, y: 0.46),
+                              startRadius: max(0, front - 11), endRadius: max(1, front + 11))
+            .opacity(progress > 0 ? 1 : 0)
     }
 }
 
@@ -311,7 +336,7 @@ private struct MixArtworkFrame: View, Animatable {
             scene(effect, size: geometry.size, amount: effectPosition, movement: smooth(effectPosition))
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 .scaleEffect(scale)
-                .opacity(spacious ? phase.enter * (1 - phase.exit) : 1)
+                .opacity(spacious ? smooth(amount / 0.06) * (1 - smooth((amount - 0.94) / 0.06)) : 1)
         }
     }
 
@@ -322,7 +347,11 @@ private struct MixArtworkFrame: View, Animatable {
         case .coverSwitch:
             blend(size: size, progress: movement).clipShape(RoundedRectangle(cornerRadius: 19))
         case .ripple:
-            blend(size: size, progress: movement)
+            cover(outgoing, size: size)
+                .overlay {
+                    cover(incoming, size: size)
+                        .mask { MixArtworkPhase.rippleMask(size: size, progress: amount) }
+                }
                 .distortionEffect(
                     ShaderLibrary.muuzyWaterRipple(.float2(Float(size.width), Float(size.height)), .float(Float(amount))),
                     maxSampleOffset: CGSize(width: 14, height: 14)
@@ -333,24 +362,24 @@ private struct MixArtworkFrame: View, Animatable {
         case .slide:
             ZStack {
                 movingCover(outgoing, size: size)
+                    .scaleEffect(CGFloat(1 - smooth((amount - 0.45) / 0.55)))
                     .offset(x: -size.width * 0.29 * position)
-                    .opacity(1 - movement)
                 movingCover(incoming, size: size)
+                    .scaleEffect(CGFloat(smooth(amount / 0.58)))
                     .offset(x: size.width * 0.29 * (1 - position))
-                    .opacity(movement)
             }
         case .cube:
             ZStack {
                 movingCover(outgoing, size: size)
+                    .scaleEffect(x: CGFloat(1 - smooth((amount - 0.45) / 0.55)), y: 1, anchor: .trailing)
                     .rotation3DEffect(.degrees(-82 * movement), axis: (x: 0, y: 1, z: 0),
                                       anchor: .trailing, perspective: 0.62)
                     .offset(x: -size.width * 0.24 * position)
-                    .opacity(1 - movement)
                 movingCover(incoming, size: size)
+                    .scaleEffect(x: CGFloat(smooth(amount / 0.55)), y: 1, anchor: .leading)
                     .rotation3DEffect(.degrees(82 * (1 - movement)), axis: (x: 0, y: 1, z: 0),
                                       anchor: .leading, perspective: 0.62)
                     .offset(x: size.width * 0.24 * (1 - position))
-                    .opacity(movement)
             }
         }
     }
@@ -362,20 +391,18 @@ private struct MixArtworkFrame: View, Animatable {
         let scale = 1 - 0.32 * spread
         return ZStack {
             card(outgoing, side: length)
-                .scaleEffect(scale)
+                .scaleEffect(scale * CGFloat(1 - smooth((amount - 0.50) / 0.50)))
                 .rotationEffect(.degrees(-15 * tilt))
                 .rotation3DEffect(.degrees(-24 * tilt), axis: (x: 0.14, y: 1, z: 0),
                                   perspective: 0.54)
                 .offset(x: -size.width * 0.12 * spread, y: -length * 0.07 * spread)
-                .opacity(1 - smooth((amount - 0.52) / 0.43))
             card(incoming, side: length)
-                .scaleEffect(scale)
+                .scaleEffect(scale * CGFloat(smooth(amount / 0.44)))
                 .rotationEffect(.degrees(17 * tilt))
                 .rotation3DEffect(.degrees(21 * tilt), axis: (x: 0.18, y: 1, z: 0),
                                   perspective: 0.54)
                 .offset(x: size.width * (0.16 * (1 - movement) + 0.04 * spread),
                         y: length * (0.06 * (1 - movement) + 0.05 * spread))
-                .opacity(smooth(amount / 0.26))
         }
     }
 

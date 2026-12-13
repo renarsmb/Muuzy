@@ -30,7 +30,7 @@ Open **Now Playing → Queue** to see what’s coming up, remove a song, turn on
 
 ## Mix a playlist
 
-Create or open a playlist in **Library**, then select **Mix This Playlist** from its waveform menu. Add songs from your local library. Use **Edit** to reorder the tracks. Each track pair has its own transition settings.
+Create or open a playlist in **Library**, then tap the waveform button to show its transitions. Add songs from your local library and use the paintbrush button to reorder tracks. Each adjacent track pair has its own transition settings.
 
 - **Transition Studio** shows both waveforms on a shared timeline. Drag the tail and cue handles or use precise trim sliders. Use a preset, set the overlap in seconds or bars, and preview the handoff before saving it.
 - Shape the blend with volume curves, per-track gain and three-band EQ, and high-pass and low-pass sweeps. Estimated BPM and key are shown when available. Use **Match Tempo**, beat snapping, and **Reorder by Tempo & Key** to refine the timing and track order.

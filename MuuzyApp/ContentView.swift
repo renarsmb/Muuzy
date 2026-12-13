@@ -760,14 +760,7 @@ struct ContentView: View {
                 }
                 .overlay(alignment: .bottom) {
                     coverTitle
-                        .padding(.top, 38)
-                        .background {
-                            if playerStage != .immersive || mixingArtwork != nil {
-                                LinearGradient(colors: [.clear, .black.opacity(0.82)],
-                                               startPoint: .top, endPoint: .bottom)
-                                    .clipShape(RoundedRectangle(cornerRadius: 20))
-                            }
-                        }
+                        .shadow(color: .black.opacity(0.9), radius: 3, x: 0, y: 1)
                         .environment(\.colorScheme, .dark)
                 }
         } else {
@@ -1201,7 +1194,7 @@ struct ContentView: View {
                 Section("Library & Queue") {
                     Text("Home focuses on discovery and recent listening. Playlist Mix lives in Library.")
                     Text("Playlist controls have progressive blur and a back gesture.")
-                    Text("Open Mix This Playlist from a playlist’s waveform menu. Opening a transition editor pauses playback.")
+                    Text("Tap a playlist’s waveform button to show or hide its transitions. Opening a transition editor pauses playback.")
                     Text("The playback queue shows song artwork.")
                 }
                 Section("Lyrics & Settings") {
