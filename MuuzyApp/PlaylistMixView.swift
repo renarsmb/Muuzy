@@ -180,10 +180,16 @@ struct LibraryPlaylistView: View {
     @State private var loadingCover = false
     @State private var coverError: String?
     @State private var addingSongs = false
-    @State private var showingMixer = false
+    @State private var showingTransitions = false
+    @State private var expandedTransition: PlaylistMix.Pair?
+    @State private var export: Task<URL, Error>?
+    @State private var exportProgress = 0.0
+    @State private var exportMessage: String?
+    @State private var arrange: Task<[Int], Error>?
     @State private var durations: [URL: TimeInterval] = [:]
     @State private var artworkScroll = PlaylistArtworkScroll()
     @State private var heroHeight: CGFloat = 340
+    @State private var editToolbarHeight: CGFloat = 60
 
     private var current: PlaylistMix {
         store.playlists.first { $0.id == playlist.id } ?? playlist
@@ -210,19 +216,23 @@ struct LibraryPlaylistView: View {
             if isEditing {
                 playlistToolbar
                     .padding(.bottom, 8)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { editToolbarHeight = $0 }
                     .zIndex(1)
             }
             GeometryReader { viewport in
                 playlistList(current, songs: songs, entries: entries, visible: visible, search: search,
                              viewportHeight: viewport.size.height)
                     .coordinateSpace(name: "playlistViewport")
-                    .background(alignment: .top) {
-                        artwork(current, songs: songs, safeTop: viewport.safeAreaInsets.top)
-                    }
                     .overlay(alignment: .top) {
                         if !isEditing { playlistToolbar }
                     }
             }
+        }
+        .background {
+            GeometryReader { viewport in
+                artwork(current, songs: songs, safeTop: viewport.safeAreaInsets.top)
+            }
+            .allowsHitTesting(false)
         }
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
@@ -267,31 +277,32 @@ struct LibraryPlaylistView: View {
         .sheet(isPresented: $addingSongs) {
             PlaylistSongPicker(playlist: store.binding(for: current), audio: audio)
         }
-        .sheet(isPresented: $showingMixer) {
-            NavigationStack {
-                PlaylistEditor(playlist: store.binding(for: current), audio: audio,
-                               onPlay: { showingMixer = false }) { copy in
-                    store.playlists.append(copy)
-                }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { showingMixer = false }
-                    }
-                }
-            }
-        }
     }
 
     private func playlistList(_ playlist: PlaylistMix, songs: [String: LocalSong],
                               entries: [PlaylistMix.Entry], visible: [PlaylistMix.Entry],
                               search: String, viewportHeight: CGFloat) -> some View {
-        List {
+        let nextByID = Dictionary(uniqueKeysWithValues: zip(entries, entries.dropFirst()).map { ($0.0.id, $0.1) })
+        return List {
             hero(playlist, songs: songs)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heroHeight = $0 }
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
                 .moveDisabled(true)
+
+            if showingTransitions && !isEditing {
+                if let arrange {
+                    ProgressView("Analyzing tempo and key…")
+                    Button("Cancel Reorder", role: .cancel) { arrange.cancel() }
+                }
+                if let export {
+                    ProgressView("Rendering mix…", value: exportProgress)
+                    Button("Cancel Render", role: .cancel) { export.cancel() }
+                }
+                if let exportMessage { Text(exportMessage).font(.footnote).foregroundStyle(.secondary) }
+                if entries.count < 2 { Text("Add at least two songs to mix this playlist.").foregroundStyle(.secondary) }
+            }
 
             if visible.isEmpty {
                 if entries.isEmpty && !isEditing {
@@ -331,8 +342,31 @@ struct LibraryPlaylistView: View {
                 .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
+                .swipeActions(edge: .leading) {
+                    if !isEditing, let song {
+                        Button("Add to End", systemImage: QueuePlacement.end.symbol) {
+                            audio.enqueue(song, at: .end)
+                        }
+                        .tint(.indigo)
+                    }
+                }
+                .swipeActions(edge: .trailing) {
+                    if !isEditing, let song {
+                        Button("Add to Queue", systemImage: "text.badge.plus") {
+                            audio.enqueue(song, at: .front)
+                        }
+                        .tint(.blue)
+                    }
+                }
+                if showingTransitions, !isEditing, search.isEmpty, let next = nextByID[entry.id],
+                   let first = song, let second = songs[next.songKey],
+                   first.url.isFileURL, second.url.isFileURL {
+                    transitionRow(playlist, pair: .init(outgoing: entry.id, incoming: next.id),
+                                  first: first, second: second)
+                }
             }
             .onMove(perform: isEditing ? moveTracks : nil)
+            .onDelete(perform: isEditing ? deleteTracks : nil)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -392,7 +426,7 @@ struct LibraryPlaylistView: View {
                 .padding(.horizontal, 12)
                 .frame(height: toolbarControlSize)
                 .playerGlass(cornerRadius: toolbarControlSize / 2, interactive: true)
-                PlayerRoutePicker()
+                PlayerRoutePicker(routeTint: .white)
                     .frame(width: toolbarControlSize, height: toolbarControlSize)
                     .playerGlassCircle()
                     .accessibilityLabel("AirPlay")
@@ -444,7 +478,9 @@ struct LibraryPlaylistView: View {
 
     private func artwork(_ playlist: PlaylistMix, songs: [String: LocalSong], safeTop: CGFloat) -> some View {
         let first = (draft?.entries ?? playlist.entries).lazy.compactMap { songs[$0.songKey] }.first
-        return PlaylistScrollingArtwork(scroll: artworkScroll, heroHeight: heroHeight, safeTop: safeTop) {
+        return PlaylistScrollingArtwork(scroll: artworkScroll,
+                                        heroHeight: heroHeight + (isEditing ? editToolbarHeight : 0),
+                                        safeTop: safeTop) {
             PlaylistCoverArt(url: store.coverURL(playlist.coverID), preview: newCover) {
                 if let first {
                     SongArtwork(song: first, online: !audio.offlineMode) { coverPlaceholder }
@@ -471,7 +507,25 @@ struct LibraryPlaylistView: View {
         HStack(spacing: 6) {
             glassControl("Add Songs", symbol: "plus", tint: .cyan.opacity(0.32)) { addingSongs = true }
             Menu {
-                Button("Mix This Playlist", systemImage: "waveform.path") { showingMixer = true }
+                Button(showingTransitions ? "Hide Transitions" : "Mix This Playlist", systemImage: "waveform.path") {
+                    showingTransitions.toggle()
+                    query = ""
+                    searching = false
+                    expandedTransition = nil
+                }
+                if showingTransitions {
+                    Button("Make Editable Copy", systemImage: "plus.square.on.square") {
+                        let copy = playlist.editableCopy()
+                        store.playlists.append(copy)
+                        exportMessage = "Saved \(copy.name) in Library."
+                    }
+                    Button("Reorder by Tempo & Key", systemImage: "arrow.up.arrow.down") {
+                        arrangeByTempoAndKey()
+                    }
+                    .disabled(arrange != nil || playlist.entries.count < 3 || !canRender(playlist))
+                    Button("Render to Library", systemImage: "waveform") { renderCopy() }
+                        .disabled(export != nil || !canRender(playlist))
+                }
             } label: {
                 glassIcon("waveform.path", tint: nil)
             }
@@ -600,6 +654,129 @@ struct LibraryPlaylistView: View {
         draft?.entries.move(fromOffsets: offsets, toOffset: destination)
     }
 
+    private func deleteTracks(at offsets: IndexSet) {
+        guard var edited = draft else { return }
+        let removed = Set(offsets.map { edited.entries[$0].id })
+        edited.entries.remove(atOffsets: offsets)
+        edited.transitions = edited.transitions.filter {
+            !removed.contains($0.key.outgoing) && !removed.contains($0.key.incoming)
+        }
+        draft = edited
+    }
+
+    private func canRender(_ playlist: PlaylistMix) -> Bool {
+        let songs = songsByKey
+        return !playlist.entries.isEmpty && playlist.entries.allSatisfy { songs[$0.songKey]?.url.isFileURL == true }
+    }
+
+    private func transitionRow(_ playlist: PlaylistMix, pair: PlaylistMix.Pair,
+                               first: LocalSong, second: LocalSong) -> some View {
+        let settings = playlist.transitions[pair] ?? MixTransition()
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                if expandedTransition == pair {
+                    expandedTransition = nil
+                } else {
+                    audio.pausePlayback()
+                    expandedTransition = pair
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: settings.automatic ? "sparkles" : "waveform.path")
+                        .foregroundStyle(eraAccent)
+                    Text(settings.automatic ? "Auto Crossfade" : settings.curve.rawValue)
+                    if !settings.automatic, settings.overlap > 0 {
+                        Text(settings.overlap.formatted(.number.precision(.fractionLength(0...1))) + " s")
+                            .foregroundStyle(.secondary)
+                    }
+                    Image(systemName: expandedTransition == pair ? "chevron.up" : "chevron.down")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
+                .playerGlass(cornerRadius: 22, interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Transition from \(first.title) to \(second.title)")
+
+            if expandedTransition == pair {
+                TransitionEditor(first: first, second: second, audio: audio, settings: Binding(
+                    get: { current.transitions[pair] ?? MixTransition() },
+                    set: { updated in
+                        guard let index = store.playlists.firstIndex(where: { $0.id == playlist.id }) else { return }
+                        store.playlists[index].transitions[pair] = updated
+                    }
+                )) { expandedTransition = nil }
+                .id(pair)
+                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 20))
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 3, leading: 22, bottom: 3, trailing: 18))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+
+    private func arrangeByTempoAndKey() {
+        let playlist = current
+        let songs = songsByKey
+        let initial = playlist.entries
+        let urls = initial.compactMap { songs[$0.songKey]?.url }
+        guard urls.count == initial.count else { return }
+        exportMessage = nil
+        let worker = Task.detached(priority: .userInitiated) { try MixAnalysis.compatibleOrder(urls) }
+        arrange = worker
+        Task { @MainActor in
+            defer { arrange = nil }
+            do {
+                let order = try await worker.value
+                guard !isEditing, let index = store.playlists.firstIndex(where: { $0.id == playlist.id }), store.playlists[index].entries.map(\.id) == initial.map(\.id) else {
+                    exportMessage = "Track order changed while analyzing. Try reordering again."
+                    return
+                }
+                store.playlists[index].entries = order.map { initial[$0] }
+                exportMessage = "Applied the suggested order."
+            } catch is CancellationError {
+                exportMessage = "Reorder canceled."
+            } catch {
+                exportMessage = "Couldn’t analyze all tracks. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func renderCopy() {
+        let playlist = current
+        let songs = songsByKey
+        let urls = playlist.entries.compactMap { songs[$0.songKey]?.url }
+        guard !urls.isEmpty, urls.count == playlist.entries.count else { return }
+        let transitions = zip(playlist.entries, playlist.entries.dropFirst()).map { outgoing, incoming in
+            playlist.transitions[.init(outgoing: outgoing.id, incoming: incoming.id)] ?? MixTransition()
+        }
+        let name = "\(playlist.name) Mix"
+        exportProgress = 0
+        exportMessage = nil
+        let worker = Task.detached(priority: .userInitiated) {
+            try MixRender.render(urls: urls, transitions: transitions) { fraction in
+                Task { @MainActor in exportProgress = fraction }
+            }
+        }
+        export = worker
+        Task { @MainActor in
+            defer { export = nil }
+            do {
+                let url = try await worker.value
+                defer { try? FileManager.default.removeItem(at: url) }
+                try audio.saveRenderedMix(url, name: name)
+                exportMessage = "Saved \(name) in Library → Downloads."
+            } catch is CancellationError {
+                exportMessage = "Render canceled."
+            } catch {
+                exportMessage = "Couldn’t render the mix. \(error.localizedDescription)"
+            }
+        }
+    }
+
     private func saveDraft() {
         guard var edited = draft else { return }
         guard let index = store.playlists.firstIndex(where: { $0.id == edited.id }) else {
@@ -674,142 +851,6 @@ private struct PlaylistScrollingArtwork<Artwork: View>: View {
     }
 }
 
-private struct PlaylistEditor: View {
-    @Binding var playlist: PlaylistMix
-    @ObservedObject var audio: AudioLibrary
-    var onPlay: () -> Void
-    var onCopy: (PlaylistMix) -> Void
-
-    @State private var addSongs = false
-    @State private var editing: TransitionSelection?
-    @State private var export: Task<URL, Error>?
-    @State private var exportProgress = 0.0
-    @State private var exportMessage: String?
-    @State private var arrange: Task<[Int], Error>?
-
-    private struct TransitionSelection: Identifiable {
-        let pair: PlaylistMix.Pair
-        let first: LocalSong
-        let second: LocalSong
-        var id: PlaylistMix.Pair { pair }
-    }
-
-    var body: some View {
-        List {
-            Section {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 10)], spacing: 10) {
-                    Button("Play Mix", systemImage: "play.fill") {
-                        audio.playMix(playlist)
-                        onPlay()
-                    }
-                    .disabled(!playlist.entries.contains { song(for: $0) != nil })
-                    Button("Add Songs", systemImage: "plus") {
-                        addSongs = true
-                    }
-                }
-                .buttonStyle(PlayerGlassButtonStyle(tint: .accentColor.opacity(0.13)))
-                if let arrange {
-                    ProgressView("Analyzing tempo and key…")
-                    Button("Cancel Reorder", role: .cancel) { arrange.cancel() }
-                }
-            }
-            Section("Track order") {
-                ForEach(playlist.entries) { entry in
-                    Button {
-                        audio.playMix(playlist, startingAt: entry.id)
-                        onPlay()
-                    } label: {
-                        if let song = song(for: entry) {
-                            HStack(spacing: 10) {
-                                SongArtwork(song: song, online: !audio.offlineMode) {
-                                    Image(systemName: "music.note")
-                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                        .background(Color.accentColor.opacity(0.14))
-                                }
-                                .frame(width: 38, height: 38)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .accessibilityHidden(true)
-                                VStack(alignment: .leading) {
-                                    Text(song.title).font(.subheadline.weight(.semibold))
-                                    Text(song.artist).font(.caption).foregroundStyle(.secondary)
-                                }
-                                .lineLimit(1)
-                            }
-                        } else {
-                            Text("Unavailable song")
-                        }
-                    }
-                    .disabled(song(for: entry) == nil)
-                }
-                .onMove { playlist.entries.move(fromOffsets: $0, toOffset: $1) }
-                .onDelete { offsets in
-                    let removed = Set(offsets.map { playlist.entries[$0].id })
-                    playlist.entries.remove(atOffsets: offsets)
-                    playlist.transitions = playlist.transitions.filter {
-                        !removed.contains($0.key.outgoing) && !removed.contains($0.key.incoming)
-                    }
-                }
-            }
-            Section("Transitions") {
-                if transitions.isEmpty {
-                    Text("Add at least two songs to edit a transition.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(transitions) { selection in
-                    Button {
-                        audio.pausePlayback()
-                        editing = selection
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(selection.first.title) → \(selection.second.title)")
-                            let settings = playlist.transitions[selection.pair] ?? MixTransition()
-                            Text(settings.automatic ? "Auto crossfade" : settings.curve.rawValue)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-            Section("Audio Copy") {
-                if let export {
-                    ProgressView("Rendering mix…", value: exportProgress)
-                    Button("Cancel Render", role: .cancel) { export.cancel() }
-                } else {
-                    Button("Render to Library", systemImage: "waveform") { renderCopy() }
-                        .disabled(playlist.entries.isEmpty || playlist.entries.contains { song(for: $0)?.url.isFileURL != true })
-                }
-                if let exportMessage { Text(exportMessage).font(.footnote).foregroundStyle(.secondary) }
-            }
-        }
-        .glassListBackground()
-        .navigationTitle(playlist.name)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu("Mix Options", systemImage: "ellipsis.circle") {
-                    Button("Make Editable Copy", systemImage: "plus.square.on.square") {
-                        let copy = playlist.editableCopy()
-                        onCopy(copy)
-                        exportMessage = "Saved \(copy.name) in Playlist Mix."
-                    }
-                    Button("Reorder by Tempo & Key", systemImage: "arrow.up.arrow.down") { arrangeByTempoAndKey() }
-                        .disabled(arrange != nil || playlist.entries.count < 3
-                                  || playlist.entries.contains { song(for: $0)?.url.isFileURL != true })
-                }
-            }
-            ToolbarItem(placement: .primaryAction) { EditButton() }
-        }
-        .sheet(isPresented: $addSongs) { PlaylistSongPicker(playlist: $playlist, audio: audio) }
-        .sheet(item: $editing) { selection in
-            TransitionEditor(first: selection.first, second: selection.second, audio: audio,
-                             settings: Binding(
-                                get: { playlist.transitions[selection.pair] ?? MixTransition() },
-                                set: { playlist.transitions[selection.pair] = $0 }
-                             ))
-        }
-    }
-
-}
-
 private struct PlaylistSongPicker: View {
     @Binding var playlist: PlaylistMix
     @ObservedObject var audio: AudioLibrary
@@ -858,88 +899,19 @@ private struct PlaylistSongPicker: View {
     }
 }
 
-extension PlaylistEditor {
-    private func arrangeByTempoAndKey() {
-        let initial = playlist.entries
-        let urls = initial.compactMap { song(for: $0)?.url }
-        guard urls.count == initial.count else { return }
-        exportMessage = nil
-        let worker = Task.detached(priority: .userInitiated) { try MixAnalysis.compatibleOrder(urls) }
-        arrange = worker
-        Task { @MainActor in
-            defer { arrange = nil }
-            do {
-                let order = try await worker.value
-                guard playlist.entries.map(\.id) == initial.map(\.id) else {
-                    exportMessage = "Track order changed while analyzing. Try reordering again."
-                    return
-                }
-                playlist.entries = order.map { initial[$0] }
-                exportMessage = "Applied the suggested order."
-            } catch is CancellationError {
-                exportMessage = "Reorder canceled."
-            } catch {
-                exportMessage = "Couldn’t analyze all tracks. \(error.localizedDescription)"
-            }
-        }
-    }
-
-    private func renderCopy() {
-        let urls = playlist.entries.compactMap { song(for: $0)?.url }
-        guard !urls.isEmpty, urls.count == playlist.entries.count else { return }
-        let transitions = zip(playlist.entries, playlist.entries.dropFirst()).map { outgoing, incoming in
-            playlist.transitions[.init(outgoing: outgoing.id, incoming: incoming.id)] ?? MixTransition()
-        }
-        let name = "\(playlist.name) Mix"
-        exportProgress = 0
-        exportMessage = nil
-        let worker = Task.detached(priority: .userInitiated) {
-            try MixRender.render(urls: urls, transitions: transitions) { fraction in
-                Task { @MainActor in exportProgress = fraction }
-            }
-        }
-        export = worker
-        Task { @MainActor in
-            defer { export = nil }
-            do {
-                let url = try await worker.value
-                defer { try? FileManager.default.removeItem(at: url) }
-                try audio.saveRenderedMix(url, name: name)
-                exportMessage = "Saved \(name) in Library → Downloads."
-            } catch is CancellationError {
-                exportMessage = "Render canceled."
-            } catch {
-                exportMessage = "Couldn’t render the mix. \(error.localizedDescription)"
-            }
-        }
-    }
-
-    private func song(for entry: PlaylistMix.Entry) -> LocalSong? {
-        audio.songs.first { $0.libraryKey == entry.songKey }
-    }
-
-    private var transitions: [TransitionSelection] {
-        let available = playlist.entries.compactMap { entry in
-            song(for: entry).map { (entry.id, $0) }
-        }
-        return zip(available, available.dropFirst()).map { outgoing, incoming in
-            TransitionSelection(pair: .init(outgoing: outgoing.0, incoming: incoming.0),
-                                first: outgoing.1, second: incoming.1)
-        }
-    }
-}
-
 private struct TransitionEditor: View {
     let first: LocalSong
     let second: LocalSong
     @ObservedObject var audio: AudioLibrary
     @Binding var settings: MixTransition
 
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @State private var draft: MixTransition
     @State private var firstAnalysis: MixAnalysis?
     @State private var secondAnalysis: MixAnalysis?
     @State private var previewID: UUID?
+    @State private var previewIncomingID: UUID?
+    @State private var inspectedPosition: Double?
     @State private var panel = Panel.trim
     @State private var snap = false
     @State private var dragStart: Double?
@@ -952,70 +924,67 @@ private struct TransitionEditor: View {
     private let outgoingColor = Color(red: 0.96, green: 0.60, blue: 0.32)
     private let incomingColor = Color(red: 0.52, green: 0.79, blue: 0.91)
 
-    init(first: LocalSong, second: LocalSong, audio: AudioLibrary, settings: Binding<MixTransition>) {
+    init(first: LocalSong, second: LocalSong, audio: AudioLibrary, settings: Binding<MixTransition>, close: @escaping () -> Void) {
         self.first = first
         self.second = second
         self.audio = audio
         self._settings = settings
+        self.close = close
         self._draft = State(initialValue: settings.wrappedValue)
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
-                    trackStrip(first, analysis: firstAnalysis, role: "Outgoing", color: outgoingColor)
-                    timeline
-                    trackStrip(second, analysis: secondAnalysis, role: "Incoming", color: incomingColor)
-                    HStack {
-                        Button(action: preview) {
-                            Label(isPreviewing ? "Stop Preview" : "Preview Handoff",
-                                  systemImage: isPreviewing ? "stop.fill" : "play.fill")
-                        }
-                        .buttonStyle(PlayerGlassButtonStyle(tint: .white.opacity(0.1)))
-                        Spacer()
-                        Menu {
-                            ForEach([1, 2, 4, 8], id: \.self) { bars in
-                                Button(bars == 1 ? "1 bar" : "\(bars) bars") {
-                                    customize()
-                                    if draft.curve == .cut { draft.curve = .equalPower }
-                                    draft.duration = min(Double(bars * 4) * 60 / outgoingBPM, 32)
-                                }
-                            }
-                        } label: {
-                            Label(draft.overlap.formatted(.number.precision(.fractionLength(1))) + " s",
-                                  systemImage: "metronome")
-                                .font(.subheadline.monospacedDigit())
-                                .padding(9)
-                                .playerGlass(cornerRadius: 16, interactive: true)
-                        }
-                        .accessibilityLabel("Overlap length in bars")
-                    }
-                    presets
-                    Picker("Transition controls", selection: $panel) {
-                        ForEach(Panel.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    panelControls
-                        .padding(13)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+        VStack(alignment: .leading, spacing: 15) {
+            HStack {
+                Button("Cancel", action: close)
+                Spacer()
+                Button("Save Transition") {
+                    settings = draft
+                    close()
                 }
-                .frame(maxWidth: 620)
-                .padding(16)
-                .frame(maxWidth: .infinity)
+                .fontWeight(.semibold)
             }
-            .background { Color(red: 0.08, green: 0.10, blue: 0.14).ignoresSafeArea() }
-            .navigationTitle("Transition Studio")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { settings = draft; dismiss() }
+            .buttonStyle(.borderless)
+            trackStrip(first, analysis: firstAnalysis, role: "Outgoing", color: outgoingColor)
+            timeline
+            trackStrip(second, analysis: secondAnalysis, role: "Incoming", color: incomingColor)
+            HStack {
+                Button(action: preview) {
+                    Label(isPreviewing ? "Stop Preview" : "Preview Handoff",
+                          systemImage: isPreviewing ? "stop.fill" : "play.fill")
                 }
+                .buttonStyle(PlayerGlassButtonStyle(tint: .white.opacity(0.1)))
+                Spacer()
+                Menu {
+                    ForEach([1, 2, 4, 8], id: \.self) { bars in
+                        Button(bars == 1 ? "1 bar" : "\(bars) bars") {
+                            customize()
+                            if draft.curve == .cut { draft.curve = .equalPower }
+                            draft.duration = min(Double(bars * 4) * 60 / outgoingBPM, 32)
+                        }
+                    }
+                } label: {
+                    Label(draft.overlap.formatted(.number.precision(.fractionLength(1))) + " s",
+                          systemImage: "metronome")
+                        .font(.subheadline.monospacedDigit())
+                        .padding(9)
+                        .playerGlass(cornerRadius: 16, interactive: true)
+                }
+                .accessibilityLabel("Overlap length in bars")
             }
+            presets
+            Picker("Transition controls", selection: $panel) {
+                ForEach(Panel.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            panelControls
+                .padding(13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
         }
-        .preferredColorScheme(.dark)
+        .frame(maxWidth: 620)
+        .padding(16)
+        .frame(maxWidth: .infinity)
         .task {
             async let outgoing = analyze(first.url)
             async let incoming = analyze(second.url)
@@ -1036,17 +1005,23 @@ private struct TransitionEditor: View {
                                    incoming: (b.duration - draft.incomingStart(in: b.duration)) / Double(draft.tempoRate))
     }
     private var flank: Double { max(3, effectiveOverlap * 0.45) }
+    private var timelineSpan: Double { 2 * flank + effectiveOverlap }
+    private var outgoingEnd: Double? { firstAnalysis.map { draft.outgoingEnd(in: $0.duration) } }
+    private var incomingStart: Double? { secondAnalysis.map { draft.incomingStart(in: $0.duration) } }
 
     private func preview() {
         let wasPlaying = isPreviewing
         if let previewID { audio.endPreview(previewID) }
         previewID = nil
+        previewIncomingID = nil
         if wasPlaying { return }
         let outgoing = PlaylistMix.Entry(songKey: first.libraryKey)
         let incoming = PlaylistMix.Entry(songKey: second.libraryKey)
         let copy = PlaylistMix(name: "Transition Preview", entries: [outgoing, incoming],
                                transitions: [.init(outgoing: outgoing.id, incoming: incoming.id): draft])
         previewID = copy.id
+        previewIncomingID = incoming.id
+        inspectedPosition = nil
         audio.playMix(copy, preview: true)
     }
 
@@ -1171,11 +1146,57 @@ private struct TransitionEditor: View {
     }
 
     private var timeline: some View {
-        VStack(spacing: 2) {
-            waveform(analysis: firstAnalysis, incoming: false)
-            waveform(analysis: secondAnalysis, incoming: true)
+        VStack(spacing: 7) {
+            VStack(spacing: 2) {
+                waveform(analysis: firstAnalysis, incoming: false)
+                waveform(analysis: secondAnalysis, incoming: true)
+            }
+            .overlay {
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isPreviewing)) { _ in
+                    GeometryReader { geometry in
+                        let fraction = timelinePosition / timelineSpan
+                        Rectangle()
+                            .fill(.white)
+                            .frame(width: 2)
+                            .position(x: min(max(geometry.size.width * fraction, 1), geometry.size.width - 1),
+                                      y: geometry.size.height / 2)
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !isPreviewing)) { _ in
+                Slider(value: Binding(get: { timelinePosition }, set: { inspectedPosition = $0 }), in: 0...timelineSpan)
+                    .accessibilityLabel("Inspect transition position")
+                    .disabled(isPreviewing)
+            }
+            HStack(alignment: .top) {
+                timelineTime("Outgoing ends", time: outgoingEnd, color: outgoingColor)
+                Spacer()
+                timelineTime("Incoming starts", time: incomingStart, color: incomingColor)
+            }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var timelinePosition: Double {
+        let position: Double
+        if isPreviewing, audio.currentQueueEntryID == previewIncomingID, let incomingStart {
+            position = flank + (audio.lyricPlaybackTime - incomingStart) / Double(draft.tempoRate)
+        } else if isPreviewing, let outgoingEnd {
+            position = flank + effectiveOverlap + audio.lyricPlaybackTime - outgoingEnd
+        } else {
+            position = inspectedPosition ?? flank
+        }
+        return min(max(position, 0), timelineSpan)
+    }
+
+    private func timelineTime(_ title: String, time: Double?, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).foregroundStyle(color)
+            Text(time.map { LyricTimestamp.label($0) } ?? "–").monospacedDigit()
+        }
+        .font(.caption)
     }
 
     private func waveform(analysis: MixAnalysis?, incoming: Bool) -> some View {

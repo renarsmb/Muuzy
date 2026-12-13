@@ -62,7 +62,6 @@ struct ContentView: View {
     ]
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title) private var wordmarkHeight = 39.0
     @StateObject private var audio = AudioLibrary()
@@ -74,7 +73,6 @@ struct ContentView: View {
     @AppStorage("muuzy.spotdl.address") private var managerAddress = ""
     @State private var managerStatus: ManagerConnectionStatus = .checking
     @AppStorage("muuzy.era") private var era: Era = .eighties
-    @AppStorage("muuzy.theme") private var themeOverride = 0
     @AppStorage("muuzy.accent") private var accentName = "Era"
     @AppStorage("muuzy.playerStage") private var playerStage: PlayerStage = .cover
     @AppStorage("muuzy.mixArtworkEffect") private var mixArtworkEffect: MixArtworkEffect = .rotation
@@ -105,6 +103,7 @@ struct ContentView: View {
     @State private var showingStagePicker = false
     @State private var showingMixEffectPicker = false
     @State private var showingEraSettings = false
+    @State private var settingsCategory: SettingsCategory?
     @State private var showingChangelog = false
     @State private var showingSoundSettings = false
     @State private var importing = false
@@ -123,8 +122,7 @@ struct ContentView: View {
         Accent(name: "Coral", color: Color(red: 1, green: 0.54, blue: 0.64)),
         Accent(name: "Amber", color: Color(red: 1, green: 0.70, blue: 0.34))
     ]
-    private var theme: Era { Era(rawValue: themeOverride) ?? era }
-    private var accent: Color { accents.first { $0.name == accentName }?.color ?? theme.accent }
+    private var accent: Color { accents.first { $0.name == accentName }?.color ?? era.accent }
     private let ink = Color(red: 0.13, green: 0.10, blue: 0.22)
     private let paper = Color(red: 1, green: 0.97, blue: 0.89)
     private let lavender = Color(red: 0.81, green: 0.72, blue: 1)
@@ -182,8 +180,6 @@ struct ContentView: View {
                 .modifier(DownloadToast(audio: audio))
         }
         .onChange(of: audio.selected?.id) { _, _ in seeking = false }
-        .sheet(isPresented: $showingStagePicker) { PlayerStagePicker(selection: $playerStage) }
-        .sheet(isPresented: $showingMixEffectPicker) { mixEffectPicker }
         .fullScreenCover(isPresented: $showingPlayer, onDismiss: {
             seeking = false
             showingLyrics = false
@@ -198,11 +194,7 @@ struct ContentView: View {
                 playerOverlay.navigationTransition(.zoom(sourceID: page, in: playerTransition))
             }
         }
-        .sheet(isPresented: $showingSongManagement) { ManageSongsView(audio: audio) }
-        .sheet(isPresented: $showingSpotDL) { SpotDLView(audio: audio, managerStatus: $managerStatus) }
-        .sheet(isPresented: $showingEraSettings) { eraSettings }
-        .sheet(isPresented: $showingChangelog) { changelog }
-        .sheet(isPresented: $showingSoundSettings) { soundSettings }
+        .sheet(item: $settingsCategory) { category in settingsPopover(category) }
         .sheet(isPresented: $showingDownloads, onDismiss: { downloadedSongQuery = "" }) {
             downloadedSongs
         }
@@ -762,6 +754,7 @@ struct ContentView: View {
                         }
                         if playerStage != .immersive {
                             slidingArtwork
+                                .clipShape(RoundedRectangle(cornerRadius: 20))
                         }
                     }
                 }
@@ -769,14 +762,14 @@ struct ContentView: View {
                     coverTitle
                         .padding(.top, 38)
                         .background {
-                            if playerStage != .immersive {
+                            if playerStage != .immersive || mixingArtwork != nil {
                                 LinearGradient(colors: [.clear, .black.opacity(0.82)],
                                                startPoint: .top, endPoint: .bottom)
+                                    .clipShape(RoundedRectangle(cornerRadius: 20))
                             }
                         }
                         .environment(\.colorScheme, .dark)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: playerStage == .immersive ? 0 : 20))
         } else {
             VStack(spacing: 0) {
                 deviceFace
@@ -824,10 +817,10 @@ struct ContentView: View {
     private var deviceFace: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(theme.name)
+                Text(era.name)
                     .font(.system(.title2, design: .rounded, weight: .black))
                 Spacer(minLength: 0)
-                Text(theme.decade)
+                Text(era.decade)
                     .font(.system(.caption, design: .monospaced, weight: .bold))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
@@ -837,10 +830,10 @@ struct ContentView: View {
                 RoundedRectangle(cornerRadius: 25)
                     .fill(LinearGradient(colors: [ink, Color(red: 0.13, green: 0.20, blue: 0.37)],
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
-                if theme == .eighties {
+                if era == .eighties {
                     cassetteWindow
                 } else {
-                    Image(systemName: theme.symbol)
+                    Image(systemName: era.symbol)
                         .font(.system(size: 93, weight: .bold))
                         .rotationEffect(.degrees(-11))
                         .foregroundStyle(accent)
@@ -1061,79 +1054,92 @@ struct ContentView: View {
         }
     }
 
+    private enum SettingsCategory: String, CaseIterable, Identifiable {
+        case library = "Library & Downloads"
+        case player = "Player & Appearance"
+        case sound = "Sound"
+        case about = "About Muuzy"
+
+        var id: Self { self }
+
+        var icon: String {
+            switch self {
+            case .library: "tray.full"
+            case .player: "square.stack"
+            case .sound: "waveform"
+            case .about: "info.circle"
+            }
+        }
+    }
+
     private var profile: some View {
-        let column = dynamicTypeSize.isAccessibilitySize ? GridItem.Size.flexible() : .adaptive(minimum: 150)
-        return VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("Settings")
                 .font(.title2.bold())
                 .accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: [GridItem(column, spacing: 12, alignment: .top)], spacing: 12) {
-                settingsCard("Library & Downloads", icon: "tray.full") {
-                    settingsLink("Manage Songs") { showingSongManagement = true }
-                    Divider()
-                    settingsLink("Offline Downloader V2") { showingSpotDL = true }
-                    Divider()
-                    Toggle("Offline Mode", isOn: $audio.offlineMode)
-                        .font(.subheadline)
-                        .tint(accent)
-                        .frame(minHeight: 44)
-                }
-                settingsCard("Player & Appearance", icon: "square.stack") {
-                    settingsLink("Player Layout", detail: playerStage.name) { showingStagePicker = true }
-                    Divider()
-                    settingsLink("Mix Artwork Effect", detail: shuffleMixArtwork ? "Shuffle" : mixArtworkEffect.title) {
-                        showingMixEffectPicker = true
-                    }
-                    Divider()
-                    settingsLink("Era Appearance") { showingEraSettings = true }
-                }
-                settingsCard("Sound", icon: "waveform") {
-                    settingsLink("Sound Profiles & EQ") { showingSoundSettings = true }
-                }
-                settingsCard("About Muuzy", icon: "info.circle") {
-                    settingsLink("Changelog") { showingChangelog = true }
-                }
-            }
-        }
-    }
-
-    private func settingsCard<Content: View>(_ title: String, icon: String,
-                                              @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Image(systemName: icon)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(isDark ? accent : ink)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.subheadline.bold())
-                .accessibilityAddTraits(.isHeader)
                 .padding(.bottom, 4)
-            content()
+            ForEach(SettingsCategory.allCases) { category in
+                Button {
+                    settingsCategory = category
+                } label: {
+                    HStack {
+                        Label(category.rawValue, systemImage: category.icon)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(14)
+                    .frame(minHeight: 48)
+                    .contentShape(RoundedRectangle(cornerRadius: 22))
+                    .playerGlass(cornerRadius: 22, interactive: true)
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .playerGlass(cornerRadius: 20)
     }
 
-    private func settingsLink(_ title: String, detail: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.subheadline)
-                    if let detail {
-                        Text(detail).font(.caption).foregroundStyle(.secondary)
+    private func settingsPopover(_ category: SettingsCategory) -> some View {
+        NavigationStack {
+            List {
+                switch category {
+                case .library:
+                    Button("Manage Songs", systemImage: "music.note.list") { showingSongManagement = true }
+                    Button("Offline Downloader V2", systemImage: "arrow.down.circle") { showingSpotDL = true }
+                    Toggle("Offline Mode", isOn: $audio.offlineMode)
+                case .player:
+                    Button { showingStagePicker = true } label: {
+                        LabeledContent("Player Layout", value: playerStage.name)
                     }
+                    Button { showingMixEffectPicker = true } label: {
+                        LabeledContent("Mix Artwork Effect", value: shuffleMixArtwork ? "Shuffle" : mixArtworkEffect.title)
+                    }
+                    Button("Era Appearance", systemImage: "paintpalette") { showingEraSettings = true }
+                case .sound:
+                    Button("Sound Profiles & EQ", systemImage: "slider.vertical.3") { showingSoundSettings = true }
+                case .about:
+                    Button("Changelog", systemImage: "list.bullet.rectangle") { showingChangelog = true }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .glassListBackground()
+            .navigationTitle(category.rawValue)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { settingsCategory = nil }
+                }
+            }
+            .sheet(isPresented: $showingSongManagement) { ManageSongsView(audio: audio) }
+            .sheet(isPresented: $showingSpotDL) { SpotDLView(audio: audio, managerStatus: $managerStatus) }
+            .sheet(isPresented: $showingStagePicker) { PlayerStagePicker(selection: $playerStage) }
+            .sheet(isPresented: $showingMixEffectPicker) { mixEffectPicker }
+            .sheet(isPresented: $showingEraSettings) { eraSettings }
+            .sheet(isPresented: $showingSoundSettings) { soundSettings }
+            .sheet(isPresented: $showingChangelog) { changelog }
         }
-        .buttonStyle(.plain)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
     private var soundSettings: some View {
@@ -1200,7 +1206,7 @@ struct ContentView: View {
                 }
                 Section("Lyrics & Settings") {
                     Text("Mini-lyrics animate between lines, and full-screen Lyrics has higher transport controls.")
-                    Text("Settings uses a card grid grouped by feature.")
+                    Text("Settings opens related controls in category popovers.")
                 }
             }
             .glassListBackground()
@@ -1314,21 +1320,14 @@ struct ContentView: View {
         NavigationStack {
             List {
                 Section("Appearance") {
-                    Picker("Player theme", selection: $themeOverride) {
-                        Text("Default (\(era.decade))").tag(0)
-                        ForEach(Era.allCases) { era in
-                            Text(era.name).tag(era.rawValue)
-                        }
-                    }
                     Picker("Accent", selection: $accentName) {
-                        Text("Match theme").tag("Era")
+                        Text("Match Era").tag("Era")
                         ForEach(accents, id: \.name) { entry in
                             Text(entry.name).tag(entry.name)
                         }
                     }
                 }
                 Button("Reset appearance") {
-                    themeOverride = 0
                     accentName = "Era"
                 }
             }
